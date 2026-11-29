@@ -81,14 +81,14 @@ export const llmsTxt = (base: string): string => `# Mistwatch
 
 ## Models
 
-- \`auto\` picks the model and the reasoning effort for each request; you cannot set the effort. A small model rates how hard the request is from the prompt, the project instructions (such as AGENTS.md) and what the agent has done so far. Price and the budget that is left then decide between choices of similar strength. For GLM 5.3 Flash it tries the free Vibe variant first and falls back to the paid one for ten minutes when that is refused.
+- \`auto\` picks the model and the reasoning effort for each request; you cannot set the effort. A small model rates how hard the request is from the prompt, the project instructions (such as AGENTS.md) and what the agent has done so far. Price and the budget that is left then decide between choices of similar strength. For GLM 5.3 Flash it tries the free Vibe variant first and falls back to the paid one for ten minutes when that is refused. When the chosen model fails, the gateway tries the closest other model by itself; \`x-mw-routed\` names the one that answered.
 - Any Mistral model id is forwarded unchanged. \`GET /v1/models\` lists the upstream models.
 
 ## What a client should handle
 
 - \`401\` with \`error.type = "mistwatch_auth"\`: the key is wrong or revoked.
 - \`429\` with \`error.type = "mistwatch_budget_exhausted"\`: no account has room right now. Wait for the \`Retry-After\` header (seconds) instead of retrying at once. The body lists each pool and when it frees up.
-- Only Vibe and the Vibe CLI are served: a request whose \`User-Agent\` does not contain \`Mistral-Vibe\` gets \`403\` with \`error.type = "mistwatch_not_vibe"\` (config: \`vibe_only\` under \`[limits]\`). Mistral counts other tools towards the API allowance since 1 December 2026, so do not point another tool at this gateway and do not fake the User-Agent.
+- Only Vibe and the Vibe CLI are served: a request whose \`User-Agent\` does not contain \`Mistral-Vibe\` gets \`403\` with \`error.type = "mistwatch_not_vibe"\` (except \`GET /v1/models\`, which any client with a valid token may read) (config: \`vibe_only\` under \`[limits]\`). Mistral counts other tools towards the API allowance since 1 December 2026, so do not point another tool at this gateway and do not fake the User-Agent.
 - \`GET /v1/mistwatch/limits\` lists the 5h, day, week and month windows of every pool; \`GET /v1/billing/budget\` gives the pooled Vibe Code budget and \`GET /v1/billing/subscription\` the plan, both in Mistral's shape.
 - Standard \`RateLimit-Policy\`, \`RateLimit\` and \`RateLimit-Limit/Remaining/Reset\` headers come on accounted calls, in euro cents, for the tightest window; a 429 adds \`RateLimit-Remaining: 0\`.
 - Response headers on accounted calls: \`x-mw-limits\` (room/cap per window), \`x-mw-account\`, \`x-mw-pool\`, \`x-mw-room-eur\` (what can still be spent now) and, for \`auto\`, \`x-mw-routed\` (the model and effort chosen).

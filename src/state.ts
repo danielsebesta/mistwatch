@@ -74,7 +74,9 @@ export const reloadAccounts = (st: State): void => {
 
 export const classify = (st: State, userAgent: string): "vibe" | "api" => (st.vibeRe.test(userAgent) ? "vibe" : "api");
 
-export const blockKey = (account: string, pool: string): string => `${account}\u0000${pool}`;
+// Without a model the key stands for the whole pool; with one, only for that model on the pool.
+export const blockKey = (account: string, pool: string, model?: string): string =>
+  model === undefined ? `${account}\u0000${pool}` : `${account}\u0000${pool}\u0000${model}`;
 
 export const candidates = (st: State, cls: "vibe" | "api", now: number): Candidate[] => {
   const order = st.cfg.limits.fallback_to_other_pool ? [cls, cls === "vibe" ? "api" : "vibe"] : [cls];
@@ -97,7 +99,8 @@ export const candidates = (st: State, cls: "vibe" | "api", now: number): Candida
   return out.map(({ account, pool, status }) => ({ account, pool, status }));
 };
 
-export const exhaustedInfo = (st: State, now: number, cls?: "vibe" | "api"): ExhaustedInfo => {
+// `models` are the ones the request could have used; a pool is also blocked while all of them are.
+export const exhaustedInfo = (st: State, now: number, cls?: "vibe" | "api", models: string[] = []): ExhaustedInfo => {
   const order = cls === undefined || st.cfg.limits.fallback_to_other_pool ? ["vibe", "api"] : [cls];
   const pools: ExhaustedInfo["pools"] = [];
   const retry: number[] = [];
@@ -107,7 +110,8 @@ export const exhaustedInfo = (st: State, now: number, cls?: "vibe" | "api"): Exh
       if (!(pool in account.keys)) continue;
       const status = st.engine.status(account.name, pool, now);
       if (!status) continue;
-      const until = st.blockedUntil.get(blockKey(account.name, pool)) ?? 0;
+      const blockedFor = (model?: string): number => st.blockedUntil.get(blockKey(account.name, pool, model)) ?? 0;
+      const until = Math.max(blockedFor(), models.length ? Math.min(...models.map((m) => blockedFor(m))) : 0);
       const blocked = until > now;
       const retryAt = blocked ? until : poolRetryAt(status);
       pools.push({

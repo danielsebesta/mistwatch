@@ -25,7 +25,7 @@ import { flattenJson, flattenSse, wantsFlat } from "./flatten.ts";
 import type { Reservation } from "./queue.ts";
 import { createQueue } from "./queue.ts";
 import { createRateLimiter } from "./ratelimit.ts";
-import { AUTO_MODELS, apply, cpLen, decide, decisionHeader, truthy, worthAsking } from "./router.ts";
+import { AUTO_MODELS, apply, cpLen, decide, decisionHeader, fallbacks, truthy, worthAsking } from "./router.ts";
 import {
   bodyWithinLimit,
   filterRequestHeaders,
@@ -48,6 +48,10 @@ export const BLOCK_429_S = 30;
 export const FREE_FLASH = "zai-glm-5-3-flash-vibe-free";
 export const PAID_FLASH = "zai-glm-5-3-flash";
 export const FREE_COOLDOWN_S = 600;
+// Answers that another account may not give; anything else is about the model or the request.
+const ACCOUNT_ERRORS: ReadonlySet<number> = new Set([401, 402, 403, 429]);
+// auto stops switching models after this many attempts that never started answering.
+const MAX_AUTO_TIMEOUTS = 2;
 export const ACCOUNTED = [
   "/v1/chat/completions",
   "/v1/fim/completions",
@@ -98,6 +102,14 @@ const deferred = <T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: 
     reject = err;
   });
   return { promise, resolve, reject };
+};
+const errorType = (text: string): unknown => {
+  try {
+    const j: unknown = JSON.parse(text);
+    return isRec(j) ? j.type : undefined;
+  } catch {
+    return undefined;
+  }
 };
 const reasonText = (e: unknown): string => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 const pipe = (
@@ -226,6 +238,12 @@ export type ProxyOpts = {
 };
 export type Proxy = { handle(req: Request, ip?: string): Promise<Response>; drain(graceMs?: number): Promise<void> };
 type Cand = { account: Account; pool: string; status: PoolStatus | null };
+// One model the request may be sent as. Only `auto` has more than one.
+type Option = { decision: Decision | null; model: string | null; body: Uint8Array };
+type Failure = { retryable: boolean } & (
+  | { error: unknown }
+  | { status: number; body: Uint8Array; ct: string; retryAfter: string | null }
+);
 type Ctx = {
   res: Reservation;
   acct: string;
@@ -270,7 +288,9 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
     if (!g.allowed) throw asException(errors.rateLimited(g.retryAfter));
     const kr = keyRl.check(client === null ? "open" : String(client.id));
     if (!kr.allowed) throw asException(errors.rateLimited(kr.retryAfter));
-    if (cfg.limits.vibe_only) {
+    // Vibe reads the model list with a plain HTTP library, so that one read-only path takes any User-Agent.
+    const listsModels = req.method === "GET" && (urlPath === "/v1/models" || urlPath.startsWith("/v1/models/"));
+    if (cfg.limits.vibe_only && !listsModels) {
       const ua = req.headers.get("user-agent") ?? "";
       if (!st.vibeRe.test(ua)) throw asException(errors.notVibe(ua));
     }
@@ -390,20 +410,22 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
       model = routed.model;
       console.info(`auto -> ${decisionHeader(routed)} | ${routed.reason}`);
     }
-    const paidBody = sendBody;
-    const paidModel = model;
-    let tryFree = routed !== null && model === PAID_FLASH && Date.now() / 1000 >= freeUntil;
-    const freeBody = tryFree ? new TextEncoder().encode(JSON.stringify({ ...parsed, model: FREE_FLASH })) : paidBody;
-    const [price] = st.prices.lookup(paidModel);
-    const estIn = estimateTokens(sendBody.length);
+    const encode = (b: ChatBody): Uint8Array => new TextEncoder().encode(JSON.stringify(b));
+    const first: Option = { decision: routed, model, body: sendBody };
+    const auto = routed !== null;
+    const options: Option[] = [first];
+    if (routed !== null)
+      for (const d of fallbacks(parsed, routed))
+        options.push({ decision: d, model: d.model, body: encode(apply(parsed, d)) });
     const wantedOut = asInt(pickTruthy([parsed.max_tokens, 1024]));
     const estOut = Number.isFinite(wantedOut) && wantedOut > 0 ? wantedOut : 1024;
-    const est = ((estIn * price.input + estOut * price.output) / 1e6) * cfg.usd_to_eur;
     const fwdPairs = filterRequestHeaders(req.headers);
     const t0 = Date.now() / 1000;
     const drainSig = AbortSignal.any([req.signal, drainCtrl.signal]);
-    let lastResp: { status: number; body: Uint8Array; ct: string; retryAfter: string | null } | null = null;
-    let roomSkips = 0;
+    const failures: Failure[] = [];
+    let attempts = 0;
+    let skipped = 0;
+    let timeouts = 0;
     const book = (
       ctx: Ctx,
       usage: [number, number, number] | null,
@@ -469,13 +491,36 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
         model: rec !== null && typeof rec.model === "string" ? rec.model : null,
       });
     };
-    for (let ci = 0; ci < cands.length; ci++) {
-      const cand = cands[ci];
-      if (cand === undefined) continue;
+    // The client's own pool is tried with every model before the other pool is touched.
+    const own = cands.filter((c) => c.pool === cls);
+    const groups = own.length > 0 ? [own, cands.filter((c) => c.pool !== cls)] : [cands];
+    const plan = groups.flatMap((g) => options.flatMap((option) => g.map((cand) => ({ option, cand }))));
+    const failedOptions = new Set<Option>();
+    let freeOk = auto && Date.now() / 1000 >= freeUntil;
+    const parkFree = (why: string): void => {
+      console.warn(`free ${FREE_FLASH} ${why}; using ${PAID_FLASH} for ${FREE_COOLDOWN_S}s`);
+      freeUntil = Date.now() / 1000 + FREE_COOLDOWN_S;
+      freeOk = false;
+    };
+    for (let i = 0; i < plan.length; i++) {
+      const next = plan[i];
+      if (next === undefined || failedOptions.has(next.option)) continue;
+      const { option, cand } = next;
+      const isBlocked = (m?: string): boolean =>
+        (st.blockedUntil.get(blockKey(cand.account.name, cand.pool, m)) ?? 0) > Date.now() / 1000;
       // The free variant belongs to Vibe Code, so it is only tried on the Vibe pool.
-      const free = tryFree && cand.pool === "vibe";
-      sendBody = free ? freeBody : paidBody;
-      model = free ? FREE_FLASH : paidModel;
+      const free = freeOk && option.model === PAID_FLASH && cand.pool === "vibe" && !isBlocked(FREE_FLASH);
+      model = free ? FREE_FLASH : option.model;
+      if (cand.status !== null && (isBlocked() || isBlocked(model ?? ""))) {
+        skipped += 1;
+        continue;
+      }
+      sendBody = free
+        ? encode({ ...parsed, model: FREE_FLASH, reasoning_effort: option.decision?.effort })
+        : option.body;
+      const [price] = st.prices.lookup(option.model);
+      const estIn = estimateTokens(sendBody.length);
+      const est = ((estIn * price.input + estOut * price.output) / 1e6) * cfg.usd_to_eur;
       let key: string | null;
       try {
         key = keyFor(cand.account, cand.pool);
@@ -495,7 +540,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
       }
       const res = fresh === null ? null : st.engine.tryReserve(cand.account.name, cand.pool, est, poolGrossRoom(fresh));
       if (cand.status !== null && res === null) {
-        roomSkips += 1;
+        skipped += 1;
         continue;
       }
       const ac = new AbortController();
@@ -518,6 +563,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
       );
       totalTimer.unref();
       const heldResolve = (): void => held.resolve();
+      attempts += 1;
       const job = queue.run(
         async (sig) => {
           onAbort(sig);
@@ -552,54 +598,70 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
         resp = await early.promise;
       } catch (e) {
         res?.release();
-        if (retryable(e) && !req.signal.aborted) {
-          console.warn(`upstream connect error via ${cand.account.name}:`, e);
-          continue;
-        }
-        throw upstreamErr(e);
+        clearTimeout(totalTimer);
+        if (req.signal.aborted) throw upstreamErr(e);
+        const connect = retryable(e);
+        const err = upstreamErr(e);
+        const code = isAppError(err) ? err.code : null;
+        // Only a stream's first-byte limit is short enough to be worth another try.
+        const timedOut = code === "mistwatch_upstream_timeout" && wantStream;
+        const switchable = auto && !drainCtrl.signal.aborted && (timedOut || code === "mistwatch_upstream");
+        if (!connect && !switchable) throw err;
+        console.warn(`upstream ${model} via ${cand.account.name}/${cand.pool} failed:`, reasonText(e));
+        if (!connect) failures.push({ retryable: true, error: err });
+        if (timedOut) timeouts += 1;
+        if (timeouts >= MAX_AUTO_TIMEOUTS) break;
+        if (free) {
+          parkFree("did not answer");
+          i--;
+        } else if (!connect) failedOptions.add(option);
+        continue;
       }
       clearTimeout(firstByteTimer);
       if (free && resp.status >= 400) {
         // The free variant refused (quota, not offered on this key, ...): use the paid model for a while.
         await resp.arrayBuffer().catch(() => null);
-        console.warn(`free ${FREE_FLASH} answered ${resp.status}; using ${PAID_FLASH} for ${FREE_COOLDOWN_S}s`);
-        freeUntil = Date.now() / 1000 + FREE_COOLDOWN_S;
-        tryFree = false;
+        parkFree(`answered ${resp.status}`);
         res?.release();
         heldResolve();
-        ci--;
+        i--;
         continue;
       }
       try {
-        if (
-          cand.status !== null &&
-          (resp.status === 401 || resp.status === 402 || resp.status === 403 || resp.status === 429)
-        ) {
+        if (cand.status !== null && resp.status >= 400 && (auto || ACCOUNT_ERRORS.has(resp.status))) {
           const raw = new Uint8Array(await resp.arrayBuffer());
           const text = new TextDecoder().decode(raw);
           console.warn(
-            `upstream ${resp.status} via ${cand.account.name}/${cand.pool}:`,
+            `upstream ${resp.status} for ${model} via ${cand.account.name}/${cand.pool}:`,
             redactSecrets(text.slice(0, 300), [key]),
           );
-          st.blockedUntil.set(
-            blockKey(cand.account.name, cand.pool),
-            Date.now() / 1000 + (resp.status === 429 ? BLOCK_429_S : BLOCK_S),
-          );
-          lastResp = {
+          if (ACCOUNT_ERRORS.has(resp.status)) {
+            // A bad key or this pool's spent budget takes the pool out; anything else may be about this model only.
+            const wholePool =
+              resp.status === 401 ||
+              (resp.status === 402 && errorType(text) === `billing_${cand.pool}_budget_exhausted`);
+            st.blockedUntil.set(
+              blockKey(cand.account.name, cand.pool, wholePool ? undefined : (model ?? "")),
+              Date.now() / 1000 + (resp.status === 429 ? BLOCK_429_S : BLOCK_S),
+            );
+          } else failedOptions.add(option);
+          failures.push({
+            retryable: resp.status === 429 || resp.status >= 500,
             status: resp.status,
             body: raw,
             ct: resp.headers.get("content-type") ?? "application/json",
             retryAfter: resp.headers.get("retry-after"),
-          };
+          });
           res?.release();
           heldResolve();
           continue;
         }
+        if (option !== first) console.info(`auto fallback -> ${model} via ${cand.account.name}/${cand.pool}`);
         const hdrs = new Headers();
         for (const [k, v] of filterResponseHeaders(resp.headers)) hdrs.set(k, v);
         hdrs.set("x-mw-account", cand.account.name);
         hdrs.set("x-mw-pool", cand.pool);
-        if (routed !== null) hdrs.set("x-mw-routed", decisionHeader(routed));
+        if (option.decision !== null) hdrs.set("x-mw-routed", decisionHeader(option.decision));
         if (cand.status !== null) {
           hdrs.set("x-mw-room-eur", poolRoom(cand.status).toFixed(4));
           const dict = poolStatusDict(cand.status);
@@ -676,13 +738,17 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
         throw upstreamErr(e);
       }
     }
-    if (lastResp !== null) {
-      const h = new Headers({ "content-type": lastResp.ct });
-      if (lastResp.status === 429) h.set("retry-after", lastResp.retryAfter ?? String(BLOCK_429_S));
-      return respond(lastResp.body, lastResp.status, h);
+    // The client hears about a failure that a retry can fix, if there was one, else about the first.
+    const failure = failures.find((f) => f.retryable) ?? failures[0];
+    if (failure !== undefined) {
+      if ("error" in failure) throw failure.error;
+      const h = new Headers({ "content-type": failure.ct });
+      if (failure.status === 429) h.set("retry-after", failure.retryAfter ?? String(BLOCK_429_S));
+      return respond(failure.body, failure.status, h);
     }
-    if (roomSkips === cands.length) {
-      const info = exhaustedInfo(st, Date.now() / 1000, cls);
+    if (attempts === 0 && skipped > 0) {
+      const models = options.flatMap((o) => (o.model === null ? [""] : [o.model]));
+      const info = exhaustedInfo(st, Date.now() / 1000, cls, models);
       throw asException(errors.budget(info.retry_after, info.pools));
     }
     throw asException(errors.upstream());

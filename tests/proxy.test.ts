@@ -438,7 +438,7 @@ describe("proxy budget gate and retries", () => {
     const r = await p.handle(jreq("/v1/chat/completions", { model: "m" }, { ...AUTH, "user-agent": "Mistral-Vibe/1" }));
     expect(r.status).toBe(200);
     expect(seen).toEqual(["Bearer vibe-key", "Bearer api-key"]);
-    expect(must(st.blockedUntil.get(blockKey("a", "vibe")))).toBeGreaterThan(0);
+    expect(must(st.blockedUntil.get(blockKey("a", "vibe", "m")))).toBeGreaterThan(0);
   });
   it("retries a connect failure on the next candidate but not post-send failures", async () => {
     calls.length = 0;
@@ -961,12 +961,19 @@ describe("vibe_only", () => {
   });
   it("also refuses the read-only endpoints and every forwarded path for other clients", async () => {
     const p = createProxy(strict());
-    for (const path of ["/v1/models", "/v1/mistwatch/limits", "/v1/billing/budget", "/v1/users/me"]) {
+    for (const path of ["/v1/files", "/v1/mistwatch/limits", "/v1/billing/budget", "/v1/users/me"]) {
       const r = await p.handle(req(path, { headers: { ...AUTH, "user-agent": "curl/8" } }));
       expect(r.status).toBe(403);
     }
     const ok = await p.handle(req("/v1/billing/budget", { headers: { ...AUTH, "user-agent": "Mistral-Vibe/3.1.4" } }));
     expect(ok.status).toBe(200);
+  });
+  it("lets Vibe's catalogue fetch list the models under its HTTP library's name, with a key only", async () => {
+    const p = createProxy(strict());
+    const ua = { "user-agent": "python-httpx2/2.16.0" };
+    expect((await p.handle(req("/v1/models", { headers: { ...AUTH, ...ua } }))).status).toBe(200);
+    expect((await p.handle(req("/v1/models", { headers: ua }))).status).toBe(401);
+    expect((await p.handle(jreq("/v1/models", {}, { ...AUTH, ...ua }))).status).toBe(403);
   });
   it("lets everything through with vibe_only = false", async () => {
     const st = strict();
@@ -975,5 +982,114 @@ describe("vibe_only", () => {
       jreq("/v1/chat/completions", { model: "mistral-large-4-0" }, { ...AUTH, "user-agent": "curl/8" }),
     );
     expect(r.status).toBe(200);
+  });
+});
+
+describe("auto falls back to another model", () => {
+  const FLASH = "zai-glm-5-3-flash";
+  const FREE = "zai-glm-5-3-flash-vibe-free";
+  const VIBE = { ...AUTH, "user-agent": "Mistral-Vibe/3.1.1" };
+  const billing = (pool: string): Response => json({ type: `billing_${pool}_budget_exhausted` }, 402);
+  const modelOf = (init: RequestInit | undefined): string => {
+    const b = bodyOf(init);
+    return isRec(b) && typeof b.model === "string" ? b.model : "";
+  };
+  // the heuristic puts this prompt on GLM Flash
+  const prompt = { role: "user", content: "explain feature number 1 of this module" };
+  const setup = (
+    answer: (model: string, key: string, init: RequestInit | undefined) => Response | Promise<Response>,
+  ) => {
+    const seen: string[] = [];
+    const st = createState(
+      mkCfg([acct()]),
+      fakeFetch((_u, init) => {
+        const model = modelOf(init);
+        const key = (new Headers(init?.headers).get("authorization") ?? "").replace("Bearer ", "");
+        seen.push(`${model} ${key}`);
+        return answer(model, key, init);
+      }),
+    );
+    seedPool(st, "a", "api", 0, 12.75);
+    seedPool(st, "a", "vibe", 0, 127.5);
+    const p = createProxy(st);
+    const ask = (extra: Record<string, unknown> = {}) =>
+      p.handle(jreq("/v1/chat/completions", { model: "auto", messages: [prompt], ...extra }, VIBE));
+    return { st, seen, ask, p };
+  };
+  it("stays on the Vibe pool when a model is billed to the empty API budget, and blocks only that model", async () => {
+    const { st, seen, ask } = setup((m) => (m === FREE || m === FLASH ? billing("api") : okJson()));
+    const r = await ask();
+    expect(r.status).toBe(200);
+    expect(r.headers.get("x-mw-pool")).toBe("vibe");
+    expect(r.headers.get("x-mw-routed")).toContain("mistral-large-4-0");
+    expect(seen).toEqual([`${FREE} vibe-key`, `${FLASH} vibe-key`, "mistral-large-4-0 vibe-key"]);
+    expect(st.blockedUntil.has(blockKey("a", "vibe"))).toBe(false);
+    expect(st.blockedUntil.has(blockKey("a", "vibe", FLASH))).toBe(true);
+    seen.length = 0;
+    expect((await ask()).status).toBe(200);
+    expect(seen).toEqual(["mistral-large-4-0 vibe-key"]);
+    expect(must(st.engine.status("a", "vibe")).inflight).toBe(0);
+  });
+  it("takes the whole pool out when its own budget is spent", async () => {
+    const { st, seen, ask } = setup((_m, key) => (key === "vibe-key" ? billing("vibe") : okJson()));
+    const r = await ask();
+    expect(r.status).toBe(200);
+    expect(r.headers.get("x-mw-pool")).toBe("api");
+    expect(st.blockedUntil.has(blockKey("a", "vibe"))).toBe(true);
+    expect(seen.filter((x) => x.endsWith("vibe-key")).length).toBe(2);
+  });
+  for (const status of [400, 404, 422, 429, 500, 503]) {
+    it(`moves to another model after an upstream ${status}`, async () => {
+      const { ask } = setup((m) => (m === FREE || m === FLASH ? json({}, status) : okJson()));
+      const r = await ask({ stream: false });
+      expect(r.status).toBe(200);
+      expect(r.headers.get("x-mw-routed")).toContain("mistral-large-4-0");
+    });
+  }
+  const hang = (init: RequestInit | undefined): Promise<Response> =>
+    abortable(new Promise<Response>(() => undefined), init?.signal);
+  const streamed = (st: State): Promise<Response> =>
+    createProxy(st, { firstByteTimeoutS: 0.05 }).handle(
+      jreq("/v1/chat/completions", { model: "auto", messages: [prompt], stream: true }, VIBE),
+    );
+  it("answers from another model when a stream never starts", async () => {
+    const { st, seen } = setup((m, _k, init) => {
+      if (m === FREE) return json({}, 402);
+      return m === FLASH ? hang(init) : new Response(SSE, { status: 200 });
+    });
+    const r = await streamed(st);
+    expect(r.status).toBe(200);
+    expect(await r.text()).toContain("[DONE]");
+    expect(seen).toEqual([`${FREE} vibe-key`, `${FLASH} vibe-key`, "mistral-large-4-0 vibe-key"]);
+  });
+  it("gives up after two attempts that never start", async () => {
+    const { st, seen } = setup((_m, _k, init) => hang(init));
+    const r = await streamed(st);
+    expect(r.status).toBe(504);
+    expect(seen.length).toBe(2);
+    expect(must(st.engine.status("a", "vibe")).inflight).toBe(0);
+  });
+  it("reports a retryable failure ahead of an earlier one that is not", async () => {
+    const { seen, ask } = setup((m) => (m === "mistral-large-4-0" ? json({}, 429) : billing("api")));
+    const r = await ask();
+    expect(r.status).toBe(429);
+    expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(new Set(seen.map((x) => x.split(" ")[0])).size).toBe(6);
+    const again = await ask();
+    expect(again.status).toBe(429);
+    expect(await errType(again)).toBe("mistwatch_budget_exhausted");
+    expect(Number(again.headers.get("retry-after"))).toBeLessThanOrEqual(600);
+  });
+  it("does not repeat a bad request on a second account", async () => {
+    const { seen, ask } = setup(() => json({}, 400));
+    expect((await ask()).status).toBe(400);
+    // free Flash plus five models, once each
+    expect(seen.length).toBe(6);
+  });
+  it("keeps an explicitly chosen model", async () => {
+    const { seen, p } = setup(() => json({}, 500));
+    const r = await p.handle(jreq("/v1/chat/completions", { model: FLASH, messages: [prompt] }, VIBE));
+    expect(r.status).toBe(500);
+    expect(seen).toEqual([`${FLASH} vibe-key`]);
   });
 });

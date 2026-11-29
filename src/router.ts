@@ -232,6 +232,23 @@ export const decide = (
   const effort = step.effort;
   return { model: step.model, effort, level, score, reason: why.join("; ") || "default", llm_score: llmScore ?? null };
 };
+// Other models to try when the chosen one fails: closest on the ladder first, the stronger one on a tie.
+// The smallest model comes last, with reasoning on.
+export const fallbacks = (body: ChatBody, d: Decision): Decision[] => {
+  const [, , tokens, image] = scoreRequest(body);
+  const near = LADDER.map((step, level) => ({ step, level }))
+    .slice(1)
+    .sort((a, b) => Math.abs(a.level - d.level) - Math.abs(b.level - d.level) || b.level - a.level);
+  near.push({ step: { ...ladderAt(0), effort: "high" }, level: 0 });
+  const seen = new Set([d.model]);
+  const out: Decision[] = [];
+  for (const { step, level } of near) {
+    if (seen.has(step.model) || (image && !step.vision) || (tokens > 200_000 && step.ctx < 400_000)) continue;
+    seen.add(step.model);
+    out.push({ ...d, model: step.model, effort: step.effort, level, reason: `fallback for ${d.model}` });
+  }
+  return out;
+};
 export const apply = (body: ChatBody, d: Decision): ChatBody => {
   const out = { ...body };
   out.model = d.model;
