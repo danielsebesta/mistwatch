@@ -5,9 +5,16 @@ import type { Account, CatalogEntry, FetchLike, ModelListing, NameSource } from 
 export const REFRESH_AFTER_S = 12 * 3600;
 export const BUILTIN: [RegExp, string][] = [
   [/^mistral-large-4(-0)?$|^mistral-large-latest$/, "Mistral Large 4"],
-  [/^mistral-small-4$|^mistral-small-2603$|^mistral-small-latest$|^mistral-vibe-cli-fast$/, "Mistral Small 4"],
-  [/^mistral-medium(-latest|-3-5|-3\.5)?$|^mistral-vibe-cli(-latest|-with-tools)?$/, "Mistral Medium 3.5"],
-  [/^(zai-)?glm-5-3$|^zai-glm-(5|latest)$/, "GLM 5.3"],
+  [/^mistral-large-2512$/, "Mistral Large 3"],
+  [
+    /^mistral-small-4$|^mistral-small-2603$|^(mistral|magistral)-small-latest$|^mistral-vibe-cli-fast$/,
+    "Mistral Small 4",
+  ],
+  [
+    /^mistral-medium(-latest|-3|-3-5|-3\.5|-2604)?$|^magistral-medium-latest$|^mistral-vibe-cli(-latest|-with-tools)?$/,
+    "Mistral Medium 3.5",
+  ],
+  [/^(zai-)?glm-5-3$|^zai-glm-(5|latest)$|^glm-5-latest$/, "GLM 5.3"],
   [/^(zai-)?glm-5-3-flash$/, "GLM 5.3 Flash"],
   [/^(zai-)?glm-5-3-flash-vibe-free$/, "GLM 5.3 Flash (Free)"],
   [/^(zai-)?glm-5-2$/, "GLM 5.2"],
@@ -16,6 +23,8 @@ export const BUILTIN: [RegExp, string][] = [
   [/^ministral-8b(-latest|-2512)?$/, "Ministral 3 8B"],
   [/^ministral-14b(-latest|-2512)?$/, "Ministral 3 14B"],
   [/^codestral(-latest|-2508)?$|^mistral-code(-fim)?-latest$/, "Codestral"],
+  [/^voxtral-small-(latest|2507)$/, "Voxtral Small"],
+  [/^mistral-moderation-2603$/, "Mistral Moderation 2"],
 ];
 const BRANDS = new Map([
   ["glm", "GLM"],

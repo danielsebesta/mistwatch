@@ -27,3 +27,32 @@ describe("price lookup with prototype-named models", () => {
     expect(pb.lookup("constructor")[0].input).toBe(3);
   });
 });
+
+// The ids Mistral listed on 29 November 2026 that are billed by the token.
+const LISTED = `
+codestral-2508 codestral-embed codestral-embed-2505 codestral-latest
+deepseek-v4-1-flash-1017 glm-5-2 glm-5-latest magistral-medium-latest
+magistral-small-latest ministral-14b-2512 ministral-14b-latest ministral-3b-2512
+ministral-3b-latest ministral-8b-2512 ministral-8b-latest mistral-code-fim-latest
+mistral-code-latest mistral-embed mistral-embed-2312 mistral-large-2512
+mistral-large-4 mistral-large-4-0 mistral-large-latest mistral-medium
+mistral-medium-2604 mistral-medium-3 mistral-medium-3-5 mistral-medium-3.5
+mistral-medium-latest mistral-moderation-2603 mistral-small-2603 mistral-small-latest
+mistral-vibe-cli-fast mistral-vibe-cli-latest mistral-vibe-cli-with-tools voxtral-small-2507
+voxtral-small-latest zai-glm-5 zai-glm-5-2 zai-glm-5-3
+zai-glm-5-3-flash zai-glm-5-3-flash-vibe-free zai-glm-latest
+`
+  .trim()
+  .split(/\s+/);
+
+describe("prices of the listed models", () => {
+  it.each(LISTED)("%s has its own price", (model) => {
+    expect(createPriceBook(1).lookup(model)[1]).toBe(true);
+  });
+  it("aliases are billed as the model behind them", () => {
+    const pb = createPriceBook(1);
+    expect(pb.lookup("magistral-medium-latest")[0]).toEqual(pb.lookup("mistral-medium-3-5")[0]);
+    expect(pb.lookup("glm-5-latest")[0]).toEqual(pb.lookup("zai-glm-5-3")[0]);
+    expect(pb.lookup("mistral-code-latest")[0]).toEqual(pb.lookup("codestral")[0]);
+  });
+});

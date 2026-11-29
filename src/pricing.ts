@@ -13,6 +13,12 @@ export const PRICES_USD: Record<string, Price> = {
   codestral: { input: 0.3, output: 0.9, cached: 0.03 },
   "codestral-embed": { input: 0.15, output: 0.0, cached: 0.015 },
   "mistral-embed": { input: 0.1, output: 0.0, cached: 0.01 },
+  // Large 3 and GLM 5.2: deprecated, not on the price page any more; unverified third-party figures.
+  "mistral-large-2512": { input: 0.5, output: 1.5, cached: 0.05 },
+  "zai-glm-5-2": { input: 1.4, output: 4.4, cached: 0.14 },
+  // Text tokens only; Mistral bills audio input by the minute.
+  "voxtral-small-2507": { input: 0.1, output: 0.3, cached: 0.01 },
+  "mistral-moderation-2603": { input: 0.0, output: 0.0, cached: 0.0 },
 };
 export const ALIASES: Record<string, string> = {
   "mistral-large-4-0-3": "mistral-large-4-0",
@@ -23,6 +29,11 @@ export const ALIASES: Record<string, string> = {
   "mistral-medium-latest": "mistral-medium-3-5",
   "mistral-medium": "mistral-medium-3-5",
   "mistral-medium-3.5": "mistral-medium-3-5",
+  "mistral-medium-3": "mistral-medium-3-5",
+  "mistral-medium-2604": "mistral-medium-3-5",
+  "magistral-medium-latest": "mistral-medium-3-5",
+  "mistral-vibe-cli-with-tools": "mistral-medium-3-5",
+  "magistral-small-latest": "mistral-small-4",
   "mistral-vibe-cli-latest": "mistral-medium-3-5",
   "mistral-vibe-cli-fast": "mistral-small-4",
   "ministral-3b-latest": "ministral-3-3b",
@@ -34,8 +45,13 @@ export const ALIASES: Record<string, string> = {
   "glm-5-3": "zai-glm-5-3",
   "zai-glm-5": "zai-glm-5-3",
   "zai-glm-latest": "zai-glm-5-3",
+  "glm-5-latest": "zai-glm-5-3",
+  "glm-5-2": "zai-glm-5-2",
   "codestral-latest": "codestral",
   "codestral-2508": "codestral",
+  "mistral-code-latest": "codestral",
+  "mistral-code-fim-latest": "codestral",
+  "voxtral-small-latest": "voxtral-small-2507",
 };
 export const FALLBACK: Price = { input: 0.7, output: 2.1, cached: 0.07 };
 export const PRICES_PER_1K_PAGES_USD = { ocr: 4.0 };
