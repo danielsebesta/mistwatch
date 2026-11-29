@@ -974,6 +974,10 @@ describe("vibe_only", () => {
     expect((await p.handle(req("/v1/models", { headers: { ...AUTH, ...ua } }))).status).toBe(200);
     expect((await p.handle(req("/v1/models", { headers: ua }))).status).toBe(401);
     expect((await p.handle(jreq("/v1/models", {}, { ...AUTH, ...ua }))).status).toBe(403);
+    const catalog = "/v1/model-catalog?surface=vibe-code";
+    expect((await p.handle(req(catalog, { headers: { ...AUTH, ...ua } }))).status).toBe(200);
+    expect((await p.handle(req(catalog, { headers: ua }))).status).toBe(401);
+    expect((await p.handle(jreq("/v1/model-catalog", {}, { ...AUTH, ...ua }))).status).toBe(403);
   });
   it("lets everything through with vibe_only = false", async () => {
     const st = strict();
@@ -1030,6 +1034,25 @@ describe("auto falls back to another model", () => {
     expect(seen).toEqual(["mistral-large-4-0 vibe-key"]);
     expect(must(st.engine.status("a", "vibe")).inflight).toBe(0);
   });
+  it("blocks nothing when every model refuses one request as billed to the API budget", async () => {
+    let refuse = true;
+    const { st, ask } = setup((m) => (refuse && m !== "" ? billing("api") : okJson()));
+    st.cfg.limits.fallback_to_other_pool = false;
+    const r = await ask();
+    expect(r.status).toBe(402);
+    expect(await r.json()).toEqual({ type: "billing_api_budget_exhausted" });
+    expect(st.blockedUntil.size).toBe(0);
+    refuse = false;
+    expect((await ask()).status).toBe(200);
+    expect(must(st.engine.status("a", "vibe")).inflight).toBe(0);
+  });
+  it("does not block a requested model that is refused as billed to the API budget", async () => {
+    const { st, seen, ask } = setup(() => billing("api"));
+    st.cfg.limits.fallback_to_other_pool = false;
+    for (let i = 0; i < 2; i++) expect((await ask({ model: "mistral-large-4-0" })).status).toBe(402);
+    expect(seen).toEqual(["mistral-large-4-0 vibe-key", "mistral-large-4-0 vibe-key"]);
+    expect(st.blockedUntil.size).toBe(0);
+  });
   it("takes the whole pool out when its own budget is spent", async () => {
     const { st, seen, ask } = setup((_m, key) => (key === "vibe-key" ? billing("vibe") : okJson()));
     const r = await ask();
@@ -1070,7 +1093,7 @@ describe("auto falls back to another model", () => {
     expect(must(st.engine.status("a", "vibe")).inflight).toBe(0);
   });
   it("reports a retryable failure ahead of an earlier one that is not", async () => {
-    const { seen, ask } = setup((m) => (m === "mistral-large-4-0" ? json({}, 429) : billing("api")));
+    const { seen, ask } = setup((m) => (m === "mistral-large-4-0" ? json({}, 429) : json({}, 403)));
     const r = await ask();
     expect(r.status).toBe(429);
     expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);

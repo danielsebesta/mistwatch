@@ -288,8 +288,10 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
     if (!g.allowed) throw asException(errors.rateLimited(g.retryAfter));
     const kr = keyRl.check(client === null ? "open" : String(client.id));
     if (!kr.allowed) throw asException(errors.rateLimited(kr.retryAfter));
-    // Vibe reads the model list with a plain HTTP library, so that one read-only path takes any User-Agent.
-    const listsModels = req.method === "GET" && (urlPath === "/v1/models" || urlPath.startsWith("/v1/models/"));
+    // Vibe reads its model lists with a plain HTTP library, so those read-only paths take any User-Agent.
+    const listsModels =
+      req.method === "GET" &&
+      (urlPath === "/v1/models" || urlPath.startsWith("/v1/models/") || urlPath === "/v1/model-catalog");
     if (cfg.limits.vibe_only && !listsModels) {
       const ua = req.headers.get("user-agent") ?? "";
       if (!st.vibeRe.test(ua)) throw asException(errors.notVibe(ua));
@@ -496,6 +498,9 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
     const groups = own.length > 0 ? [own, cands.filter((c) => c.pool !== cls)] : [cands];
     const plan = groups.flatMap((g) => options.flatMap((option) => g.map((cand) => ({ option, cand }))));
     const failedOptions = new Set<Option>();
+    // Models refused as billed to the other budget. That can be about this request (a side call such as a title)
+    // and not the model, so they are blocked only once another model answers the same request on that pool.
+    const doubted: { cand: Cand; model: string }[] = [];
     let freeOk = auto && Date.now() / 1000 >= freeUntil;
     const parkFree = (why: string): void => {
       console.warn(`free ${FREE_FLASH} ${why}; using ${PAID_FLASH} for ${FREE_COOLDOWN_S}s`);
@@ -637,13 +642,15 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
           );
           if (ACCOUNT_ERRORS.has(resp.status)) {
             // A bad key or this pool's spent budget takes the pool out; anything else may be about this model only.
-            const wholePool =
-              resp.status === 401 ||
-              (resp.status === 402 && errorType(text) === `billing_${cand.pool}_budget_exhausted`);
-            st.blockedUntil.set(
-              blockKey(cand.account.name, cand.pool, wholePool ? undefined : (model ?? "")),
-              Date.now() / 1000 + (resp.status === 429 ? BLOCK_429_S : BLOCK_S),
-            );
+            const type = resp.status === 402 ? errorType(text) : null;
+            const wholePool = resp.status === 401 || type === `billing_${cand.pool}_budget_exhausted`;
+            const otherBudget = !wholePool && /^billing_(vibe|api)_budget_exhausted$/.test(String(type));
+            if (otherBudget) doubted.push({ cand, model: model ?? "" });
+            else
+              st.blockedUntil.set(
+                blockKey(cand.account.name, cand.pool, wholePool ? undefined : (model ?? "")),
+                Date.now() / 1000 + (resp.status === 429 ? BLOCK_429_S : BLOCK_S),
+              );
           } else failedOptions.add(option);
           failures.push({
             retryable: resp.status === 429 || resp.status >= 500,
@@ -656,6 +663,10 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
           heldResolve();
           continue;
         }
+        if (resp.status < 400)
+          for (const d of doubted)
+            if (d.cand.account.name === cand.account.name && d.cand.pool === cand.pool && d.model !== model)
+              st.blockedUntil.set(blockKey(d.cand.account.name, d.cand.pool, d.model), Date.now() / 1000 + BLOCK_S);
         if (option !== first) console.info(`auto fallback -> ${model} via ${cand.account.name}/${cand.pool}`);
         const hdrs = new Headers();
         for (const [k, v] of filterResponseHeaders(resp.headers)) hdrs.set(k, v);
