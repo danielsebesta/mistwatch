@@ -19,7 +19,8 @@ import { close, must } from "./helpers.ts";
 
 const mk = (initial = 127.5, used = 0, daysLeft = 30, lim: Partial<Limits> = {}): [DB, BudgetEngine, number] => {
   const db = openDb(":memory:");
-  const now = Date.now() / 1000;
+  // fixed, so the start of the period (one month before the reset) does not move with the calendar
+  const now = Date.UTC(2026, 11, 1, 12) / 1000;
   db.addSnapshot({
     ts: now,
     account: "a",
@@ -74,6 +75,40 @@ describe("budget pacing", () => {
     const before = poolRoom(must(eng.status("a", "vibe", now)));
     eng.tryReserve("a", "vibe", 1.0, 10);
     close(before - poolRoom(must(eng.status("a", "vibe", now))), 1.0);
+  });
+  it("starts the windows empty after the monthly reset", () => {
+    const db = openDb(":memory:");
+    const eng = createBudgetEngine(db, defaultLimits());
+    const reset = Date.UTC(2026, 11, 1) / 1000;
+    const now = reset + 6 * 3600;
+    db.addLedger({ ts: reset - 60, account: "a", pool: "vibe", cost_eur: 100, source: "proxy" });
+    db.addLedger({ ts: reset + 60, account: "a", pool: "vibe", cost_eur: 1, source: "proxy" });
+    const snap = (ts: number, resetAt: number, used: number): void =>
+      db.addSnapshot({
+        ts,
+        account: "a",
+        pool: "vibe",
+        used_eur: used,
+        initial_eur: 127.5,
+        reset_at: resetAt,
+        currency: "EUR",
+      });
+    // not synced since the reset, then synced into the new period: same answer
+    snap(reset - 3600, reset, 20);
+    for (const synced of [false, true]) {
+      if (synced) snap(now, Date.UTC(2027, 0, 1) / 1000, 1);
+      const s = must(eng.status("a", "vibe", now));
+      expect(win(s, "week").spent).toBe(1);
+      expect(win(s, "day").spent).toBe(1);
+      expect(poolBlockedBy(s)).toBeNull();
+    }
+  });
+  it("never asks to wait past the reset", () => {
+    const [db, eng, now] = mk(127.5, 0, 2);
+    db.addLedger({ ts: now - 60, account: "a", pool: "vibe", cost_eur: 120, source: "proxy" });
+    const s = must(eng.status("a", "vibe", now));
+    expect(poolBlockedBy(s)).not.toBeNull();
+    expect(must(poolRetryAt(s))).toBeLessThanOrEqual(s.reset_at + 1);
   });
   it("honours an explicit now of 0", () => {
     const [, eng, now] = mk();

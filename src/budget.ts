@@ -25,6 +25,15 @@ export const startBoost = (db: DB, now: number = Date.now() / 1000): BoostInfo =
   db.setMeta("boost_day", localDay(now));
   return boostInfo(db, now);
 };
+// One calendar month before a reset: when the period that ends there began.
+export const periodStart = (resetAt: number): number => {
+  const d = new Date(resetAt * 1000);
+  const day = d.getUTCDate();
+  d.setUTCMonth(d.getUTCMonth() - 1, 1);
+  const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, lastDay));
+  return d.getTime() / 1000;
+};
 export const poolRoom = (st: PoolStatus): number =>
   Math.min(st.month_room, ...Object.values(st.windows).map((w) => w.room)) - st.inflight;
 export const poolGrossRoom = (st: PoolStatus): number =>
@@ -176,7 +185,10 @@ export const createBudgetEngine = (db: DB, limits: Limits): BudgetEngine => {
       members,
     };
     const boosted = boostInfo(db, t).active;
-    const wideRows = db.rowsSince(members, pool, t - widest * DAY);
+    // A window never reaches into the previous period: that spending was paid from the previous budget.
+    const begun = rolled ? snap.reset_at : periodStart(snap.reset_at);
+    const floor = begun <= t ? begun : 0;
+    const wideRows = db.rowsSince(members, pool, Math.max(t - widest * DAY, floor));
     for (const [name, length] of Object.entries(WINDOWS)) {
       const rows = wideRows.filter(([ts]) => ts >= t - length * DAY);
       let spent = 0;
@@ -187,14 +199,10 @@ export const createBudgetEngine = (db: DB, limits: Limits): BudgetEngine => {
       const lifted = boosted && name !== "week";
       const room = lifted ? Math.max(b0 * k - spent, monthRoom) : b0 * k - spent;
       const cap = lifted ? spent + room : b0 * k;
-      st.windows[name] = {
-        name,
-        length_days: length,
-        cap,
-        spent,
-        room,
-        retry_at: room <= 0 && rows.length ? windowRetry(rows, length, Math.max(remaining, 0), k) : null,
-      };
+      let retry = room <= 0 && rows.length ? windowRetry(rows, length, Math.max(remaining, 0), k) : null;
+      // the reset empties every window, so no wait outlasts it
+      if (retry !== null && !rolled) retry = Math.min(retry, snap.reset_at + 1);
+      st.windows[name] = { name, length_days: length, cap, spent, room, retry_at: retry };
     }
     return st;
   };

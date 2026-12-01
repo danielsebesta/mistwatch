@@ -1,7 +1,7 @@
 import type { SessionResponse, SummaryResponse, WindowTotal } from "../../shared/api.ts";
 import { api, signOut } from "./api.ts";
 import { entriesOf, h, type IconName, ic, logoMark, qs } from "./dom.ts";
-import { errMsg, eur, pct100 } from "./format.ts";
+import { errMsg, eur, pct100, when } from "./format.ts";
 import { legal, POOL } from "./labels.ts";
 import { disposeView, handlers, session } from "./state.ts";
 import { act, badge, errState } from "./ui.ts";
@@ -75,19 +75,26 @@ const loadSummary = async (): Promise<void> => {
       .map(([p, v]) => `${POOL[p]}: ${eur(v.remaining_eur)} left of ${eur(v.initial_eur)}`)
       .join("\n")}\nCan spend now: ${eur(a.room_eur)}`;
     if (el.dataset.full) el.append(h("span", { class: "xs mut" }, "Left in total"));
+    // blocked with money left in the month is only a pacing pause
+    const empty = a.blocked && a.month.room <= 0;
     el.append(
       h(
         "span",
         { class: "row nw", style: "gap:.5rem" },
         h("b", { class: "num" }, eur(a.remaining_eur)),
         el.dataset.full ? null : h("span", { class: "mut" }, "left"),
-        a.blocked ? badge("bad", "exhausted") : null,
+        a.blocked ? badge(empty ? "bad" : "warn", empty ? "exhausted" : "paused") : null,
       ),
     );
     if (el.dataset.full) {
+      const note = !a.blocked
+        ? `Can spend now ${eur(a.room_eur)}`
+        : empty
+          ? "All budgets used up"
+          : `Paused${a.retry_at ? ` until ${when(a.retry_at)}` : " by a limit"}`;
       el.append(
-        h("span", { class: "mini" }, h("i", { class: a.blocked ? "bad" : "", style: `width:${used}%` })),
-        h("span", { class: "xs mut" }, a.blocked ? "All budgets used up" : `Can spend now ${eur(a.room_eur)}`),
+        h("span", { class: "mini" }, h("i", { class: empty ? "bad" : "", style: `width:${used}%` })),
+        h("span", { class: "xs mut" }, note),
       );
     }
   });
