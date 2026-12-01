@@ -841,6 +841,72 @@ describe("proxy accounting hardening", () => {
     await waitFor(() => must(st.engine.status("a", "api")).inflight === 0);
     expect(st.db.recent().some((x) => x.endpoint === "router")).toBe(true);
   });
+  it("pays the classifier from the API budget and skips it when that is spent", async () => {
+    for (const apiUsed of [0, 12.75]) {
+      calls.length = 0;
+      const cfg = mkCfg([acct()]);
+      cfg.router.llm_classifier = true;
+      const st = createState(
+        cfg,
+        fakeFetch((_u, init) => {
+          const b = bodyOf(init);
+          if (isRec(b) && b.model === cfg.router.classifier_model)
+            return json({
+              choices: [{ message: { content: '{"difficulty": 5}' } }],
+              usage: { prompt_tokens: 10, completion_tokens: 3 },
+            });
+          return okJson();
+        }),
+      );
+      seedPool(st, "a", "api", apiUsed, 12.75);
+      seedPool(st, "a", "vibe", 0, 127.5);
+      const r = await createProxy(st).handle(
+        jreq(
+          "/v1/chat/completions",
+          { model: "auto", messages: [{ role: "user", content: "please explain this topic in some detail" }] },
+          { ...AUTH, "user-agent": "Mistral-Vibe/3.1.0" },
+        ),
+      );
+      await r.text();
+      expect(r.headers.get("x-mw-pool")).toBe("vibe");
+      const asked = calls.map((c) => new Headers(c.init?.headers).get("authorization"));
+      const routed = st.db.recent().filter((x) => x.endpoint === "router");
+      if (apiUsed === 0) {
+        expect(asked).toEqual(["Bearer api-key", "Bearer vibe-key"]);
+        expect(routed.map((x) => x.pool)).toEqual(["api"]);
+      } else {
+        expect(asked).toEqual(["Bearer vibe-key"]);
+        expect(routed).toEqual([]);
+      }
+    }
+  });
+  it("sends Vibe's side calls to the cheapest model without asking the classifier", async () => {
+    for (const type of ["title_generation", "worktree_title", "smart_approve", "follow_up"]) {
+      calls.length = 0;
+      const cfg = mkCfg([acct()]);
+      cfg.router.llm_classifier = true;
+      const st = createState(
+        cfg,
+        fakeFetch(() => okJson()),
+      );
+      seedPool(st, "a", "api", 0, 12.75);
+      seedPool(st, "a", "vibe", 0, 127.5);
+      const r = await createProxy(st).handle(
+        jreq(
+          "/v1/chat/completions",
+          {
+            model: "auto",
+            metadata: { call_type: type },
+            messages: [{ role: "user", content: "refactor the architecture and prove the race condition is gone" }],
+          },
+          { ...AUTH, "user-agent": "Mistral-Vibe/3.2.0" },
+        ),
+      );
+      await r.text();
+      expect(calls.length, type).toBe(1);
+      expect(r.headers.get("x-mw-routed")).toContain("zai-glm-5-3-flash;effort=low");
+    }
+  });
   it("books an estimate when a 2xx body breaks mid-read", async () => {
     const st = baseState(
       () =>
@@ -961,11 +1027,11 @@ describe("vibe_only", () => {
   });
   it("also refuses the read-only endpoints and every forwarded path for other clients", async () => {
     const p = createProxy(strict());
-    for (const path of ["/v1/files", "/v1/mistwatch/limits", "/v1/billing/budget", "/v1/users/me"]) {
+    for (const path of ["/v1/files", "/v1/mistwatch/limits", "/v1/connectors", "/v1/billing/other"]) {
       const r = await p.handle(req(path, { headers: { ...AUTH, "user-agent": "curl/8" } }));
       expect(r.status).toBe(403);
     }
-    const ok = await p.handle(req("/v1/billing/budget", { headers: { ...AUTH, "user-agent": "Mistral-Vibe/3.1.4" } }));
+    const ok = await p.handle(req("/v1/files", { headers: { ...AUTH, "user-agent": "Mistral-Vibe/3.1.4" } }));
     expect(ok.status).toBe(200);
   });
   it("lets Vibe's catalogue fetch list the models under its HTTP library's name, with a key only", async () => {
@@ -978,6 +1044,35 @@ describe("vibe_only", () => {
     expect((await p.handle(req(catalog, { headers: { ...AUTH, ...ua } }))).status).toBe(200);
     expect((await p.handle(req(catalog, { headers: ua }))).status).toBe(401);
     expect((await p.handle(jreq("/v1/model-catalog", {}, { ...AUTH, ...ua }))).status).toBe(403);
+  });
+  it("lets Vibe's other HTTP clients read the budget, the user and the connectors, with a key only", async () => {
+    const p = createProxy(strict());
+    const ua = { "user-agent": "python-httpx2/2.16.0" };
+    for (const path of [
+      "/v1/billing/budget",
+      "/v1/users/me",
+      "/v1/connectors/bootstrap?supports_mcp=true",
+      "/v1/connectors/abc/auth_url",
+    ]) {
+      expect((await p.handle(req(path, { headers: { ...AUTH, ...ua } }))).status, path).toBe(200);
+      expect((await p.handle(req(path, { headers: ua }))).status, path).toBe(401);
+      expect((await p.handle(jreq(path, {}, { ...AUTH, ...ua }))).status, path).toBe(403);
+    }
+  });
+  it("takes connector tool calls under Vibe's connector names and sends them with the Vibe key", async () => {
+    const path = "/v1/connectors-gateway/abc/mcp";
+    for (const name of ["MistralAI-VibeCLI/3.2.0", "MistralAI-VibeDesktop/3.1.5"]) {
+      const st = strict();
+      calls.length = 0;
+      const r = await createProxy(st).handle(jreq(path, { jsonrpc: "2.0" }, { ...AUTH, "user-agent": name }));
+      await r.text();
+      expect(r.status).toBe(200);
+      expect(new Headers(calls[0]?.init?.headers).get("authorization")).toBe("Bearer vibe-key");
+      // a rewritten pattern is the only one that counts
+      st.cfg.limits.vibe_user_agent_regex = "^Mistral-Vibe";
+      const refused = await createProxy(st).handle(jreq(path, {}, { ...AUTH, "user-agent": name }));
+      expect(refused.status).toBe(403);
+    }
   });
   it("lets everything through with vibe_only = false", async () => {
     const st = strict();

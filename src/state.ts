@@ -1,5 +1,6 @@
 import type { BudgetEngine } from "./budget.ts";
 import { createBudgetEngine, poolBlockedBy, poolRetryAt, poolRoom } from "./budget.ts";
+import { defaultLimits } from "./config.ts";
 import type { DB } from "./db.ts";
 import { openDb } from "./db.ts";
 import { loadLinks } from "./groups.ts";
@@ -72,7 +73,13 @@ export const reloadAccounts = (st: State): void => {
   st.cfg.accounts.splice(0, st.cfg.accounts.length, ...st.store.listAccounts());
 };
 
-export const classify = (st: State, userAgent: string): "vibe" | "api" => (st.vibeRe.test(userAgent) ? "vibe" : "api");
+// Vibe calls its connectors' tools under a product name of its own. A rewritten vibe_user_agent_regex has the last
+// word; the shipped one, which every config.toml carries, covers these too.
+const CONNECTOR_UA = /^MistralAI-Vibe(CLI|Desktop)\//i;
+export const isVibe = (st: State, userAgent: string): boolean =>
+  st.vibeRe.test(userAgent) ||
+  (st.cfg.limits.vibe_user_agent_regex === defaultLimits().vibe_user_agent_regex && CONNECTOR_UA.test(userAgent));
+export const classify = (st: State, userAgent: string): "vibe" | "api" => (isVibe(st, userAgent) ? "vibe" : "api");
 
 // Without a model the key stands for the whole pool; with one, only for that model on the pool.
 export const blockKey = (account: string, pool: string, model?: string): string =>

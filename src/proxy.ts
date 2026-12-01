@@ -25,7 +25,17 @@ import { flattenJson, flattenSse, wantsFlat } from "./flatten.ts";
 import type { Reservation } from "./queue.ts";
 import { createQueue } from "./queue.ts";
 import { createRateLimiter } from "./ratelimit.ts";
-import { AUTO_MODELS, apply, cpLen, decide, decisionHeader, fallbacks, truthy, worthAsking } from "./router.ts";
+import {
+  AUTO_MODELS,
+  apply,
+  cpLen,
+  decide,
+  decisionHeader,
+  fallbacks,
+  sideCall,
+  truthy,
+  worthAsking,
+} from "./router.ts";
 import {
   bodyWithinLimit,
   filterRequestHeaders,
@@ -35,7 +45,7 @@ import {
   redactSecrets,
 } from "./security.ts";
 import type { State } from "./state.ts";
-import { blockKey, candidates, classify, exhaustedInfo } from "./state.ts";
+import { blockKey, candidates, classify, exhaustedInfo, isVibe } from "./state.ts";
 import type { Account, ChatBody, Decision, PoolStatus } from "./types.ts";
 
 // The proxy buffers a whole body to read model and stream, so the cap is also a memory bound.
@@ -52,6 +62,16 @@ export const FREE_COOLDOWN_S = 600;
 const ACCOUNT_ERRORS: ReadonlySet<number> = new Set([401, 402, 403, 429]);
 // auto stops switching models after this many attempts that never started answering.
 const MAX_AUTO_TIMEOUTS = 2;
+// Read-only paths Vibe asks with a plain HTTP library or the Mistral SDK, under their User-Agents, not Vibe's.
+// Any client with a valid key may read them: none of them spends a budget.
+const OPEN_READS = [
+  /^\/v1\/models(\/|$)/,
+  /^\/v1\/model-catalog$/,
+  /^\/v1\/billing\/(budget|subscription)$/,
+  /^\/v1\/users\/me$/,
+  /^\/v1\/connectors\/bootstrap$/,
+  /^\/v1\/connectors\/[^/]+\/auth_url$/,
+];
 export const ACCOUNTED = [
   "/v1/chat/completions",
   "/v1/fim/completions",
@@ -61,6 +81,16 @@ export const ACCOUNTED = [
   "/v1/conversations",
   "/v1/moderations",
 ];
+// Mistral bills the classifier to the API budget whichever key it carries: the request is Mistwatch's own, not
+// Vibe's. The account the request is going to pays if it has room there, else another one.
+const routerPayer = (st: State, first: Account, now: number): { account: Account; status: PoolStatus } | null => {
+  for (const account of [first, ...st.cfg.accounts.filter((a) => a.enabled && a !== first)]) {
+    if ((st.blockedUntil.get(blockKey(account.name, "api")) ?? 0) > now) continue;
+    const status = st.engine.status(account.name, "api", now);
+    if (status && poolRoom(status) > 0) return { account, status };
+  }
+  return null;
+};
 const CONNECT_CODES = new Set([
   "ECONNREFUSED",
   "ENOTFOUND",
@@ -288,13 +318,10 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
     if (!g.allowed) throw asException(errors.rateLimited(g.retryAfter));
     const kr = keyRl.check(client === null ? "open" : String(client.id));
     if (!kr.allowed) throw asException(errors.rateLimited(kr.retryAfter));
-    // Vibe reads its model lists with a plain HTTP library, so those read-only paths take any User-Agent.
-    const listsModels =
-      req.method === "GET" &&
-      (urlPath === "/v1/models" || urlPath.startsWith("/v1/models/") || urlPath === "/v1/model-catalog");
-    if (cfg.limits.vibe_only && !listsModels) {
+    const openRead = req.method === "GET" && OPEN_READS.some((p) => p.test(urlPath));
+    if (cfg.limits.vibe_only && !openRead) {
       const ua = req.headers.get("user-agent") ?? "";
-      if (!st.vibeRe.test(ua)) throw asException(errors.notVibe(ua));
+      if (!isVibe(st, ua)) throw asException(errors.notVibe(ua));
     }
     if (req.method === "GET" && urlPath === "/v1/billing/budget")
       return Response.json(billingBudget(st, Date.now() / 1000));
@@ -322,7 +349,10 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
       ? candidates(st, cls, now)
       : ((): Cand[] => {
           const a = cfg.accounts.find((x) => x.enabled && Object.keys(x.keys).length > 0);
-          return a === undefined ? [] : [{ account: a, pool: Object.keys(a.keys)[0] ?? cls, status: null }];
+          if (a === undefined) return [];
+          // connectors are listed and called with one key, whichever User-Agent asks
+          const vibeKey = (cls === "vibe" || urlPath.startsWith("/v1/connectors")) && "vibe" in a.keys;
+          return [{ account: a, pool: vibeKey ? "vibe" : (Object.keys(a.keys)[0] ?? cls), status: null }];
         })();
     if (cands.length === 0) {
       const info = exhaustedInfo(st, now, cls);
@@ -339,24 +369,24 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
       const c0 = cands[0];
       if (c0 === undefined) throw asException(errors.internal());
       let llm: number | null = null;
-      if (cfg.router.llm_classifier) {
+      const side = sideCall(parsed);
+      if (side === null && cfg.router.llm_classifier) {
+        const payer = worthAsking(parsed) ? routerPayer(st, c0.account, Date.now() / 1000) : null;
         let key0: string | null = null;
-        if (worthAsking(parsed)) {
+        if (payer !== null) {
           try {
-            key0 = keyFor(c0.account, c0.pool);
+            key0 = keyFor(payer.account, "api") ?? keyFor(payer.account, Object.keys(payer.account.keys)[0] ?? "");
           } catch (e) {
-            console.error(`cannot resolve classifier key for ${c0.account.name}:`, e);
+            console.error(`cannot resolve classifier key for ${payer.account.name}:`, e);
           }
         }
-        if (key0) {
+        if (payer !== null && key0) {
           const [cp] = st.prices.lookup(cfg.router.classifier_model);
           const cEst =
             (((estimateTokens(cpLen(promptView(parsed)) + cpLen(SYSTEM)) + 1) * cp.input + 24 * cp.output) / 1e6) *
             cfg.usd_to_eur;
-          const fresh0 = c0.status === null ? null : st.engine.status(c0.account.name, c0.pool, Date.now() / 1000);
-          const cres =
-            fresh0 === null ? null : st.engine.tryReserve(c0.account.name, c0.pool, cEst, poolGrossRoom(fresh0));
-          if (fresh0 === null || cres !== null) {
+          const cres = st.engine.tryReserve(payer.account.name, "api", cEst, poolGrossRoom(payer.status));
+          if (cres !== null) {
             let started = false;
             // the task owns the reservation once it runs: usage is booked and the hold settled only when it ends
             const task = async (sig: AbortSignal): Promise<number | null> => {
@@ -377,8 +407,8 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
                   const [c] = st.prices.costEur(cfg.router.classifier_model, pt, ct);
                   st.db.addLedger({
                     ts: Date.now() / 1000,
-                    account: c0.account.name,
-                    pool: c0.pool,
+                    account: payer.account.name,
+                    pool: "api",
                     client: "(router)",
                     model: cfg.router.classifier_model,
                     endpoint: "router",
@@ -391,7 +421,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
                 }
                 return s;
               } finally {
-                cres?.settle();
+                cres.settle();
               }
             };
             try {
@@ -400,13 +430,14 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
                 timeoutMs: cfg.router.classifier_timeout_s * 1000,
               });
             } catch (e) {
-              if (!started) cres?.release();
+              if (!started) cres.release();
               if (req.signal.aborted) throw e;
             }
           }
         }
       }
-      routed = decide(parsed, c0.status === null ? 1.0 : poolPressure(c0.status), llm, (m) => st.prices.lookup(m)[0]);
+      routed =
+        side ?? decide(parsed, c0.status === null ? 1.0 : poolPressure(c0.status), llm, (m) => st.prices.lookup(m)[0]);
       parsed = apply(parsed, routed);
       sendBody = new TextEncoder().encode(JSON.stringify(parsed));
       model = routed.model;

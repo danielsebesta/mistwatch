@@ -256,5 +256,15 @@ export const apply = (body: ChatBody, d: Decision): ChatBody => {
   else delete out.reasoning_effort;
   return out;
 };
+// What Vibe asks for on the side: naming a session or a worktree, judging a tool call, suggesting the next prompt.
+// It marks these in metadata.call_type (Vibe Desktop with a generic provider sends no metadata).
+const SIDE_CALLS: ReadonlySet<string> = new Set(["title_generation", "worktree_title", "smart_approve", "follow_up"]);
+// Such a request is not worth rating: it goes to the cheapest model that reasons.
+export const sideCall = (body: ChatBody): Decision | null => {
+  const type = isRec(body.metadata) ? body.metadata.call_type : null;
+  if (typeof type !== "string" || !SIDE_CALLS.has(type)) return null;
+  const { model, effort } = ladderAt(1);
+  return { model, effort, level: 1, score: 0, reason: `side call: ${type}`, llm_score: null };
+};
 export const decisionHeader = (d: Decision): string =>
   `${d.model};effort=${d.effort ?? "None"};level=${d.level};score=${d.score}${d.llm_score !== null ? `;llm=${d.llm_score}` : ""}`;
