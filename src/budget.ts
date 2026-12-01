@@ -1,3 +1,4 @@
+import { periodStart } from "../shared/period.ts";
 import type { DB } from "./db.ts";
 import { createReservationLedger, type Reservation } from "./queue.ts";
 import type { Limits, PoolStatus, PoolStatusDict, WindowStatus } from "./types.ts";
@@ -24,15 +25,6 @@ export const startBoost = (db: DB, now: number = Date.now() / 1000): BoostInfo =
   db.setMeta("boost_until", String(now + BOOST_HOURS * 3600));
   db.setMeta("boost_day", localDay(now));
   return boostInfo(db, now);
-};
-// One calendar month before a reset: when the period that ends there began.
-export const periodStart = (resetAt: number): number => {
-  const d = new Date(resetAt * 1000);
-  const day = d.getUTCDate();
-  d.setUTCMonth(d.getUTCMonth() - 1, 1);
-  const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
-  d.setUTCDate(Math.min(day, lastDay));
-  return d.getTime() / 1000;
 };
 export const poolRoom = (st: PoolStatus): number =>
   Math.min(st.month_room, ...Object.values(st.windows).map((w) => w.room)) - st.inflight;

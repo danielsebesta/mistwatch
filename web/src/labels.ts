@@ -22,7 +22,6 @@ export const NAME_SRC: Record<string, [string, string]> = {
   auto: ["auto", ""],
 };
 export const SERIES = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)"];
-export const PERIOD_DAYS = 30.44;
 export const poolLabel = (p: string): string => (p === "vibe" || p === "api" ? POOL[p] : p);
 export const winLabel = (n: string): string => (n === "5h" || n === "day" || n === "week" ? WIN[n] : n);
 export const colorOf = (name: string, i: number): string =>

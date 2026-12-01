@@ -12,22 +12,12 @@ import type {
   UsageSeries,
   WindowTotal,
 } from "../../../shared/api.ts";
+import { periodElapsed } from "../../../shared/period.ts";
 import { api } from "../api.ts";
 import { entriesOf, h, ic, type Kid, keysOf, svg } from "../dom.ts";
 import { latest, stepTab } from "../flow.ts";
 import { ago, errMsg, eur, eur4, exact, niceMax, pct100, plural, short, TOKEN_STEPS, tokens, when } from "../format.ts";
-import {
-  asBy,
-  asRange,
-  BYS,
-  clientLabel,
-  colorOf,
-  PERIOD_DAYS,
-  poolLabel,
-  RANGE_DAYS,
-  RANGES,
-  winLabel,
-} from "../labels.ts";
+import { asBy, asRange, BYS, clientLabel, colorOf, poolLabel, RANGE_DAYS, RANGES, winLabel } from "../labels.ts";
 import { handlers, pref } from "../state.ts";
 import { toast } from "../toast.ts";
 import { act, badge, emptyState, errState, fold, pageHead, skel, td } from "../ui.ts";
@@ -794,7 +784,7 @@ const poolsCard = (sm: Summary, rows: PoolStatus[]): HTMLElement => {
     const init = p.initial_eur || 0;
     const usedF = init ? Math.min(1, p.used_eur / init) : 0;
     const capF = init ? Math.max(0, (init - p.reserve_eur) / init) : 1;
-    const elapsed = Math.min(1, Math.max(0, 1 - p.days_left / PERIOD_DAYS));
+    const elapsed = periodElapsed(p.reset_at, p.days_left);
     // fair share of the usable budget by now
     const fairEur = (init - p.reserve_eur) * elapsed;
     const exhausted = p.remaining_eur <= p.reserve_eur + 0.005 || usedF >= capF;
