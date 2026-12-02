@@ -81,6 +81,30 @@ describe("rate", () => {
     expect(await rate(mockFetch, "https://x", "k", b, "m", 1)).toEqual([8, 0, 0]);
     expect(calls).toBe(1);
   });
+  it("rates a prompt once per agent loop, however many turns the loop takes", async () => {
+    let calls = 0;
+    const mockFetch: typeof fetch = async () => {
+      calls += 1;
+      return jsonRes({
+        choices: [{ message: { content: '{"difficulty": 9}' } }],
+        usage: { prompt_tokens: 5, completion_tokens: 3 },
+      });
+    };
+    const tools = [{ type: "function", function: { name: "read_file" } }];
+    const turn = (n: number): ChatBody => {
+      const messages: Record<string, unknown>[] = [{ role: "user", content: "unique prompt loop for the cache test" }];
+      for (let i = 0; i < n; i++)
+        messages.push(
+          { role: "assistant", tool_calls: [{ id: `c${i}`, function: { name: `tool_${i}`, arguments: "{}" } }] },
+          { role: "tool", tool_call_id: `c${i}`, content: "x".repeat(100 * (i + 1)) },
+        );
+      return { model: "auto", messages, tools };
+    };
+    await rate(mockFetch, "https://x", "k", turn(0), "m", 1);
+    for (const n of [1, 2, 3, 6]) await rate(mockFetch, "https://x", "k", turn(n), "m", 1);
+    // the first turn has no tool output yet, the later ones share one rating
+    expect(calls).toBe(2);
+  });
   it("returns null on upstream errors and bad payloads", async () => {
     const boom: typeof fetch = () => Promise.reject(new Error("boom"));
     expect(await rate(boom, "https://x", "k", body("unique charlie prompt"), "m", 1)).toBeNull();

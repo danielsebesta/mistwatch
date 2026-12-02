@@ -35,7 +35,10 @@ const toInt = (v: unknown): number => {
   if (typeof v === "string" && /^[+-]?\d+$/.test(v.trim())) return Number.parseInt(v.trim(), 10);
   throw new TypeError("int() failed");
 };
-export const promptView = (body: ChatBody): string => {
+// What the tiny model sees. `key` is the part that stays the same while an agent works on one prompt:
+// the loop notes (characters of tool output so far, recent tool calls, message count) change on every turn,
+// so they stay out of the cache key and one prompt is rated about twice, not once per turn.
+const viewOf = (body: ChatBody): { view: string; key: string } => {
   const msgs = (Array.isArray(body.messages) ? body.messages : []).filter(isRec);
   let last = "";
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -50,11 +53,16 @@ export const promptView = (body: ChatBody): string => {
     last = `${cps.slice(0, 1200).join("")}\n[...]\n${cps.slice(-600).join("")}`;
   }
   const notes: string[] = [];
+  const stable: string[] = [];
   if (truthy(body.tools)) {
     const names = toolNames(body);
-    notes.push(`the assistant has tools available${names.length ? ` (${names.join(", ")})` : ""}`);
+    const note = `the assistant has tools available${names.length ? ` (${names.join(", ")})` : ""}`;
+    notes.push(note);
+    stable.push(note);
   }
-  if (msgs.some((m) => m.role === "tool")) {
+  const inLoop = msgs.some((m) => m.role === "tool");
+  if (inLoop) {
+    stable.push("loop");
     const used = recentToolCalls(msgs);
     const read = msgs.reduce((n, m) => n + (m.role === "tool" ? cpLen(messageText(m.content)) : 0), 0);
     notes.push(
@@ -63,12 +71,13 @@ export const promptView = (body: ChatBody): string => {
   }
   if (msgs.length > 10) notes.push(`long conversation (${msgs.length} messages)`);
   const project = projectContext(msgs);
-  return (
-    last +
-    (notes.length ? `\n\n[context: ${notes.join("; ")}]` : "") +
-    (project ? `\n\n[project instructions]\n${project}` : "")
-  );
+  const tail = project ? `\n\n[project instructions]\n${project}` : "";
+  return {
+    view: last + (notes.length ? `\n\n[context: ${notes.join("; ")}]` : "") + tail,
+    key: last + (stable.length ? `\n\n[context: ${stable.join("; ")}]` : "") + tail,
+  };
 };
+export const promptView = (body: ChatBody): string => viewOf(body).view;
 const isNamed = (v: unknown): v is { function: { name: string } } =>
   isRec(v) && isRec(v.function) && typeof v.function.name === "string";
 const toolNames = (body: ChatBody): string[] =>
@@ -107,8 +116,8 @@ export const rate = async (
   timeoutS: number,
   signal?: AbortSignal,
 ): Promise<[number, number, number] | null> => {
-  const view = promptView(body);
-  const ck = createHash("sha1").update(view, "utf8").digest("hex");
+  const { view, key: stableKey } = viewOf(body);
+  const ck = createHash("sha1").update(stableKey, "utf8").digest("hex");
   const hit = cache.get(ck);
   if (hit !== undefined) {
     cache.delete(ck);

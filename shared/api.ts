@@ -117,6 +117,7 @@ export type LedgerRow = {
   estimated: number | null;
   status: number | null;
   latency_ms: number | null;
+  route: string | null;
   model_name: string | null;
 };
 

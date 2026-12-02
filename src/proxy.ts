@@ -32,6 +32,7 @@ import {
   decide,
   decisionHeader,
   fallbacks,
+  routeNote,
   sideCall,
   truthy,
   worthAsking,
@@ -281,6 +282,7 @@ type Ctx = {
   client: string | null;
   model: string | null;
   endpoint: string;
+  route: string | null;
   estIn: number;
   t0: number;
 };
@@ -412,6 +414,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
                     client: "(router)",
                     model: cfg.router.classifier_model,
                     endpoint: "router",
+                    route: "rating the prompt",
                     prompt_tokens: pt,
                     completion_tokens: ct,
                     cost_eur: c,
@@ -500,6 +503,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
           estimated: estFlag || !exact ? 1 : 0,
           status,
           latency_ms: Math.trunc((Date.now() / 1000 - ctx.t0) * 1000),
+          route: ctx.route,
         });
       } finally {
         ctx.res.settle();
@@ -725,6 +729,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
           client: client?.name ?? null,
           model,
           endpoint: urlPath,
+          route: option.decision === null ? null : routeNote(option.decision),
           estIn,
           t0,
         };

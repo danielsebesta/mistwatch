@@ -345,6 +345,13 @@ const dashBody = (
                       "td",
                       { "data-l": "Model", class: "max trunc", title: r.model ?? "" },
                       r.model_name ?? r.endpoint ?? "—",
+                      r.route === null
+                        ? null
+                        : h(
+                            "span",
+                            { class: "badge", title: r.route, style: "margin-left:0.4rem" },
+                            r.endpoint === "router" ? "rating" : "auto",
+                          ),
                     ),
                     td(
                       "Tokens in / out",

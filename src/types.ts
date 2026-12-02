@@ -63,6 +63,7 @@ export type LedgerInsert = {
   estimated?: number | null | undefined;
   status?: number | null | undefined;
   latency_ms?: number | null | undefined;
+  route?: string | null | undefined;
 };
 export type LedgerRow = {
   id: number;
@@ -80,6 +81,7 @@ export type LedgerRow = {
   estimated: number | null;
   status: number | null;
   latency_ms: number | null;
+  route: string | null;
 };
 export type UsageRow = {
   ts: number;

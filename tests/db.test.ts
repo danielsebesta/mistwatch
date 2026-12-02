@@ -1,11 +1,31 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../src/db.ts";
 import { close } from "./helpers.ts";
 
 describe("db", () => {
+  it("adds the route column to a ledger made before it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mw-db-"));
+    try {
+      const path = join(dir, "old.db");
+      const old = new DatabaseSync(path);
+      old.exec(
+        "CREATE TABLE ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, account TEXT NOT NULL, pool TEXT NOT NULL, client TEXT, model TEXT, endpoint TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cached_tokens INTEGER, cost_eur REAL NOT NULL, source TEXT NOT NULL, estimated INTEGER DEFAULT 0, status INTEGER, latency_ms INTEGER)",
+      );
+      old.exec("INSERT INTO ledger(ts,account,pool,cost_eur,source) VALUES(1,'a','vibe',0.5,'proxy')");
+      old.close();
+      const db = openDb(path);
+      db.addLedger({ ts: 2, account: "a", pool: "vibe", cost_eur: 0.1, source: "proxy", route: "level 3, score 9" });
+      expect(db.recent(5).map((r) => r.route)).toEqual(["level 3, score 9", null]);
+      db.close();
+      openDb(path).close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it("snapshots roundtrip and pick the latest", () => {
     const db = openDb(":memory:");
     db.addSnapshot({

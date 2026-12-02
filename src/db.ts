@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS ledger(
   ts REAL NOT NULL, account TEXT NOT NULL, pool TEXT NOT NULL, client TEXT,
   model TEXT, endpoint TEXT, prompt_tokens INTEGER, completion_tokens INTEGER,
   cached_tokens INTEGER, cost_eur REAL NOT NULL, source TEXT NOT NULL,  -- proxy | sync
-  estimated INTEGER DEFAULT 0, status INTEGER, latency_ms INTEGER
+  estimated INTEGER DEFAULT 0, status INTEGER, latency_ms INTEGER,
+  route TEXT  -- how auto chose this model: "level 3, score 9" or "side call: title_generation"
 );
 CREATE INDEX IF NOT EXISTS ix_ledger ON ledger(account, pool, ts);
 CREATE INDEX IF NOT EXISTS ix_ledger_ts ON ledger(ts);
@@ -78,6 +79,7 @@ const mapLedgerRow = (r: Row): LedgerRow => ({
   estimated: optNum(r.estimated),
   status: optNum(r.status),
   latency_ms: optNum(r.latency_ms),
+  route: optStr(r.route),
 });
 const accClause = (account: string | string[]): [string, string[]] =>
   typeof account === "string"
@@ -131,6 +133,14 @@ export const openDb = (path: string): DB => {
   conn.exec("PRAGMA busy_timeout=5000");
   conn.exec("PRAGMA foreign_keys=ON");
   conn.exec(SCHEMA);
+  // databases from before the route column
+  if (
+    !conn
+      .prepare("PRAGMA table_info(ledger)")
+      .all()
+      .some((c) => c.name === "route")
+  )
+    conn.exec("ALTER TABLE ledger ADD COLUMN route TEXT");
   const stmts = new Map<string, StatementSync>();
   const stmt = (sql: string): StatementSync => {
     const s = stmts.get(sql);
@@ -161,7 +171,7 @@ export const openDb = (path: string): DB => {
     },
     addLedger: (r) => {
       stmt(
-        "INSERT INTO ledger(ts,account,pool,client,model,endpoint,prompt_tokens,completion_tokens,cached_tokens,cost_eur,source,estimated,status,latency_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO ledger(ts,account,pool,client,model,endpoint,prompt_tokens,completion_tokens,cached_tokens,cost_eur,source,estimated,status,latency_ms,route) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       ).run(
         r.ts,
         r.account,
@@ -177,6 +187,7 @@ export const openDb = (path: string): DB => {
         r.estimated ?? null,
         r.status ?? null,
         r.latency_ms ?? null,
+        r.route ?? null,
       );
     },
     addSnapshot: (s) => {

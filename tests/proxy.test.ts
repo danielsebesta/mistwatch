@@ -905,6 +905,7 @@ describe("proxy accounting hardening", () => {
       await r.text();
       expect(calls.length, type).toBe(1);
       expect(r.headers.get("x-mw-routed")).toContain("zai-glm-5-3-flash;effort=low");
+      expect(st.db.recent(1)[0]?.route).toBe(`side call: ${type}`);
     }
   });
   it("books an estimate when a 2xx body breaks mid-read", async () => {

@@ -266,5 +266,10 @@ export const sideCall = (body: ChatBody): Decision | null => {
   const { model, effort } = ladderAt(1);
   return { model, effort, level: 1, score: 0, reason: `side call: ${type}`, llm_score: null };
 };
+// What the ledger keeps of a decision: why auto sent the request to this model.
+export const routeNote = (d: Decision): string =>
+  d.reason.startsWith("side call: ")
+    ? d.reason
+    : `level ${d.level}, score ${d.score}${d.llm_score !== null ? `, rated ${d.llm_score}` : ""}`;
 export const decisionHeader = (d: Decision): string =>
   `${d.model};effort=${d.effort ?? "None"};level=${d.level};score=${d.score}${d.llm_score !== null ? `;llm=${d.llm_score}` : ""}`;
