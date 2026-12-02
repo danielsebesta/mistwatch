@@ -118,6 +118,35 @@ describe("usage buckets", () => {
     expect(() => usage(db, "1y", "model", NOW)).toThrow("unknown range");
   });
 });
+describe("generation speed", () => {
+  const row = (db: DB, client: string, out: number, latency: number | null, ttft: number | null): void =>
+    db.addLedger({
+      ts: NOW - 3600,
+      account: "a",
+      pool: "vibe",
+      client,
+      model: "m1",
+      endpoint: "e",
+      cost_eur: 0.1,
+      source: "proxy",
+      prompt_tokens: 100,
+      completion_tokens: out,
+      latency_ms: latency,
+      ttft_ms: ttft,
+    });
+  it("sums output tokens and generation time over the streamed requests only", () => {
+    const db = openDb(":memory:");
+    row(db, "c1", 100, 3000, 1000); // 100 tokens in 2 s
+    row(db, "c1", 300, 6000, 2000); // 300 tokens in 4 s
+    row(db, "c1", 50, 2000, null); // not streamed: no figure
+    row(db, "c1", 40, 1100, 1000); // 100 ms of generation is too short to tell
+    row(db, "(router)", 9, 3000, 1000); // router bookkeeping is no request
+    const u = usage(db, "7d", "model", NOW);
+    expect(u.gen_tokens).toBe(400);
+    expect(u.gen_ms).toBe(6000);
+    expect(must(u.series[0]).gen_tokens).toBe(400);
+  });
+});
 describe("range validation", () => {
   it.each(["constructor", "__proto__", "toString"])("rejects range %s", (r) => {
     expect(() => usage(openDb(":memory:"), r, "model", NOW)).toThrow("unknown range");

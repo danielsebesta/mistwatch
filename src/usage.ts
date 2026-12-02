@@ -1,3 +1,4 @@
+import { genMs } from "../shared/speed.ts";
 import type { DB } from "./db.ts";
 import { createModelNames, type ModelNames } from "./modelnames.ts";
 import type { UsageResult, UsageRow, UsageSeries } from "./types.ts";
@@ -56,6 +57,8 @@ type Acc = {
   tokens_in: number;
   tokens_out: number;
   tokens_cached: number;
+  gen_tokens: number;
+  gen_ms: number;
 };
 const blank = (n: number): Acc => ({
   values: new Array<number>(n).fill(0),
@@ -65,6 +68,8 @@ const blank = (n: number): Acc => ({
   tokens_in: 0,
   tokens_out: 0,
   tokens_cached: 0,
+  gen_tokens: 0,
+  gen_ms: 0,
 });
 // router calls are bookkeeping, not requests the user made
 const isRequest = (r: UsageRow): boolean => r.source === "proxy" && r.client !== "(router)";
@@ -78,6 +83,11 @@ const add = (a: Acc, r: UsageRow, i: number): void => {
   a.tokens_out += tout;
   a.tokens_cached += r.cached_tokens ?? 0;
   if (isRequest(r)) a.requests += 1;
+  const ms = isRequest(r) ? genMs(r.latency_ms, r.ttft_ms) : null;
+  if (ms !== null && tout > 0) {
+    a.gen_tokens += tout;
+    a.gen_ms += ms;
+  }
 };
 const merge = (into: Acc, from: Acc): Acc => {
   for (let i = 0; i < into.values.length; i++) {
@@ -89,6 +99,8 @@ const merge = (into: Acc, from: Acc): Acc => {
   into.tokens_in += from.tokens_in;
   into.tokens_out += from.tokens_out;
   into.tokens_cached += from.tokens_cached;
+  into.gen_tokens += from.gen_tokens;
+  into.gen_ms += from.gen_ms;
   return into;
 };
 const seriesOf = (name: string, a: Acc): UsageSeries => ({
@@ -100,6 +112,8 @@ const seriesOf = (name: string, a: Acc): UsageSeries => ({
   tokens_in: a.tokens_in,
   tokens_out: a.tokens_out,
   tokens_cached: a.tokens_cached,
+  gen_tokens: a.gen_tokens,
+  gen_ms: a.gen_ms,
 });
 export const usage = (db: DB, range: string, by: string, now: number, names?: ModelNames): UsageResult => {
   const spec = Object.hasOwn(RANGES, range) ? RANGES[range] : undefined;
@@ -147,5 +161,7 @@ export const usage = (db: DB, range: string, by: string, now: number, names?: Mo
     tokens_in: all.tokens_in,
     tokens_out: all.tokens_out,
     tokens_cached: all.tokens_cached,
+    gen_tokens: all.gen_tokens,
+    gen_ms: all.gen_ms,
   };
 };

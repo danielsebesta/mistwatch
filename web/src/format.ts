@@ -1,3 +1,4 @@
+import { tokPerS } from "../../shared/speed.ts";
 export const enc = encodeURIComponent;
 export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 export const eur = (v: number | null | undefined): string =>
@@ -46,5 +47,13 @@ export const tokens = (v: number): string => {
   if (a >= 1e3) return `${trim((v / 1e3).toFixed(a >= 1e4 ? 0 : 1))}k`;
   return String(Math.round(v));
 };
+// share of the prompt that came from the cache, or a dash when there was no prompt
+export const cachePct = (cached: number | null, prompt: number | null): string =>
+  prompt && prompt > 0 ? `${Math.round(((cached ?? 0) / prompt) * 100)} %` : "—";
+// output tokens per second of generation, or a dash when it was not measured
+export const speed = (outTokens: number, ms: number | null): string =>
+  ms === null || ms <= 0 || outTokens <= 0
+    ? "—"
+    : `${tokPerS(outTokens, ms).toFixed(tokPerS(outTokens, ms) < 10 ? 1 : 0)} tok/s`;
 export const exact = (v: number): string => Math.round(v).toLocaleString("en-US");
 export const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));

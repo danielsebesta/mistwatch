@@ -237,7 +237,15 @@ describe("proxy forwarding", () => {
     expect(row.prompt_tokens).toBe(1000);
     expect(row.completion_tokens).toBe(500);
     expect(row.estimated).toBe(0);
+    expect(row.ttft_ms).not.toBeNull();
+    expect(must(row.ttft_ms)).toBeLessThanOrEqual(must(row.latency_ms));
     expect(must(st.engine.status("a", "api")).inflight).toBe(0);
+  });
+  it("measures no time to first chunk for a request that is not streamed", async () => {
+    const st = baseState(() => okJson());
+    const r = await createProxy(st).handle(jreq("/v1/chat/completions", { model: "mistral-large-4-0" }, AUTH));
+    await r.text();
+    expect(must(st.db.recent()[0]).ttft_ms).toBeNull();
   });
   it("estimates tokens when the stream has no usage", async () => {
     const st = baseState(() => new Response('data: {"choices":[{"delta":{"content":"hello!"}}]}\n\ndata: [DONE]\n\n'));

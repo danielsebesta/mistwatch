@@ -86,6 +86,9 @@ export type UsageSeries = {
   tokens_in: number;
   tokens_out: number;
   tokens_cached: number;
+  // output tokens and milliseconds of generation over the streamed requests: tokens per second is their ratio
+  gen_tokens: number;
+  gen_ms: number;
 };
 export type UsageResponse = {
   range: UsageRange;
@@ -100,6 +103,8 @@ export type UsageResponse = {
   tokens_in: number;
   tokens_out: number;
   tokens_cached: number;
+  gen_tokens: number;
+  gen_ms: number;
 };
 export type LedgerRow = {
   id: number;
@@ -118,6 +123,7 @@ export type LedgerRow = {
   status: number | null;
   latency_ms: number | null;
   route: string | null;
+  ttft_ms: number | null;
   model_name: string | null;
 };
 

@@ -9,7 +9,8 @@ CREATE TABLE IF NOT EXISTS ledger(
   model TEXT, endpoint TEXT, prompt_tokens INTEGER, completion_tokens INTEGER,
   cached_tokens INTEGER, cost_eur REAL NOT NULL, source TEXT NOT NULL,  -- proxy | sync
   estimated INTEGER DEFAULT 0, status INTEGER, latency_ms INTEGER,
-  route TEXT  -- how auto chose this model: "level 3, score 9" or "side call: title_generation"
+  route TEXT,  -- how auto chose this model: "level 3, score 9" or "side call: title_generation"
+  ttft_ms INTEGER  -- time to the first streamed chunk
 );
 CREATE INDEX IF NOT EXISTS ix_ledger ON ledger(account, pool, ts);
 CREATE INDEX IF NOT EXISTS ix_ledger_ts ON ledger(ts);
@@ -80,6 +81,7 @@ const mapLedgerRow = (r: Row): LedgerRow => ({
   status: optNum(r.status),
   latency_ms: optNum(r.latency_ms),
   route: optStr(r.route),
+  ttft_ms: optNum(r.ttft_ms),
 });
 const accClause = (account: string | string[]): [string, string[]] =>
   typeof account === "string"
@@ -133,14 +135,18 @@ export const openDb = (path: string): DB => {
   conn.exec("PRAGMA busy_timeout=5000");
   conn.exec("PRAGMA foreign_keys=ON");
   conn.exec(SCHEMA);
-  // databases from before the route column
-  if (
-    !conn
+  // databases from before these columns
+  const have = new Set(
+    conn
       .prepare("PRAGMA table_info(ledger)")
       .all()
-      .some((c) => c.name === "route")
-  )
-    conn.exec("ALTER TABLE ledger ADD COLUMN route TEXT");
+      .map((c) => c.name),
+  );
+  for (const [name, type] of [
+    ["route", "TEXT"],
+    ["ttft_ms", "INTEGER"],
+  ] as const)
+    if (!have.has(name)) conn.exec(`ALTER TABLE ledger ADD COLUMN ${name} ${type}`);
   const stmts = new Map<string, StatementSync>();
   const stmt = (sql: string): StatementSync => {
     const s = stmts.get(sql);
@@ -171,7 +177,7 @@ export const openDb = (path: string): DB => {
     },
     addLedger: (r) => {
       stmt(
-        "INSERT INTO ledger(ts,account,pool,client,model,endpoint,prompt_tokens,completion_tokens,cached_tokens,cost_eur,source,estimated,status,latency_ms,route) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO ledger(ts,account,pool,client,model,endpoint,prompt_tokens,completion_tokens,cached_tokens,cost_eur,source,estimated,status,latency_ms,route,ttft_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       ).run(
         r.ts,
         r.account,
@@ -188,6 +194,7 @@ export const openDb = (path: string): DB => {
         r.status ?? null,
         r.latency_ms ?? null,
         r.route ?? null,
+        r.ttft_ms ?? null,
       );
     },
     addSnapshot: (s) => {
@@ -232,7 +239,7 @@ export const openDb = (path: string): DB => {
     },
     usageRows: (since, until) =>
       stmt(
-        "SELECT ts, cost_eur, model, client, account, pool, source, prompt_tokens, completion_tokens, cached_tokens FROM ledger WHERE ts>=? AND ts<? ORDER BY ts",
+        "SELECT ts, cost_eur, model, client, account, pool, source, prompt_tokens, completion_tokens, cached_tokens, latency_ms, ttft_ms FROM ledger WHERE ts>=? AND ts<? ORDER BY ts",
       )
         .all(since, until)
         .map((r) => ({
@@ -246,6 +253,8 @@ export const openDb = (path: string): DB => {
           prompt_tokens: optNum(r.prompt_tokens),
           completion_tokens: optNum(r.completion_tokens),
           cached_tokens: optNum(r.cached_tokens),
+          latency_ms: optNum(r.latency_ms),
+          ttft_ms: optNum(r.ttft_ms),
         })),
     recent: (limit = 50) => stmt("SELECT * FROM ledger ORDER BY ts DESC LIMIT ?").all(limit).map(mapLedgerRow),
     byClientSince: (since) =>

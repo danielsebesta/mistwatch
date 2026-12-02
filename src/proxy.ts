@@ -283,6 +283,8 @@ type Ctx = {
   model: string | null;
   endpoint: string;
   route: string | null;
+  // ms from the request to the first streamed chunk, set while the stream is read
+  ttft: number | null;
   estIn: number;
   t0: number;
 };
@@ -504,6 +506,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
           status,
           latency_ms: Math.trunc((Date.now() / 1000 - ctx.t0) * 1000),
           route: ctx.route,
+          ttft_ms: ctx.ttft,
         });
       } finally {
         ctx.res.settle();
@@ -730,6 +733,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
           model,
           endpoint: urlPath,
           route: option.decision === null ? null : routeNote(option.decision),
+          ttft: null,
           estIn,
           t0,
         };
@@ -748,6 +752,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
             resp,
             (c) => {
               touch();
+              if (ctx.ttft === null) ctx.ttft = Math.trunc((Date.now() / 1000 - t0) * 1000);
               sse.feed(c);
             },
             () => {

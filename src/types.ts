@@ -64,6 +64,7 @@ export type LedgerInsert = {
   status?: number | null | undefined;
   latency_ms?: number | null | undefined;
   route?: string | null | undefined;
+  ttft_ms?: number | null | undefined;
 };
 export type LedgerRow = {
   id: number;
@@ -82,6 +83,7 @@ export type LedgerRow = {
   status: number | null;
   latency_ms: number | null;
   route: string | null;
+  ttft_ms: number | null;
 };
 export type UsageRow = {
   ts: number;
@@ -94,6 +96,8 @@ export type UsageRow = {
   prompt_tokens: number | null;
   completion_tokens: number | null;
   cached_tokens: number | null;
+  latency_ms: number | null;
+  ttft_ms: number | null;
 };
 export type ClientSpend = { client: string; account: string; pool: string; n: number; cost_eur: number };
 export type WindowStatus = {
@@ -196,6 +200,8 @@ export type UsageSeries = {
   tokens_in: number;
   tokens_out: number;
   tokens_cached: number;
+  gen_tokens: number;
+  gen_ms: number;
 };
 export type UsageResult = {
   range: string;
@@ -210,4 +216,6 @@ export type UsageResult = {
   tokens_in: number;
   tokens_out: number;
   tokens_cached: number;
+  gen_tokens: number;
+  gen_ms: number;
 };

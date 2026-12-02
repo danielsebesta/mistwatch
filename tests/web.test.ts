@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { attrValue } from "../web/src/attr.ts";
 import { latest, stepTab } from "../web/src/flow.ts";
+import { cachePct, speed } from "../web/src/format.ts";
 import { pref } from "../web/src/state.ts";
 
 describe("attrValue", () => {
@@ -54,5 +55,20 @@ describe("pref", () => {
     expect(pref.get("range", "7d")).toBe("7d");
     expect(() => pref.set("range", "30d")).not.toThrow();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("cache and speed labels", () => {
+  it("shows the cached share of the prompt", () => {
+    expect(cachePct(75, 100)).toBe("75 %");
+    expect(cachePct(null, 100)).toBe("0 %");
+    expect(cachePct(5, 0)).toBe("—");
+    expect(cachePct(5, null)).toBe("—");
+  });
+  it("shows output tokens per second of generation, or a dash when not measured", () => {
+    expect(speed(100, 2000)).toBe("50 tok/s");
+    expect(speed(30, 10000)).toBe("3.0 tok/s");
+    expect(speed(100, null)).toBe("—");
+    expect(speed(0, 2000)).toBe("—");
   });
 });

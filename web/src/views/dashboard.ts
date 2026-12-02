@@ -13,10 +13,26 @@ import type {
   WindowTotal,
 } from "../../../shared/api.ts";
 import { periodElapsed } from "../../../shared/period.ts";
+import { genMs } from "../../../shared/speed.ts";
 import { api } from "../api.ts";
 import { entriesOf, h, ic, type Kid, keysOf, svg } from "../dom.ts";
 import { latest, stepTab } from "../flow.ts";
-import { ago, errMsg, eur, eur4, exact, niceMax, pct100, plural, short, TOKEN_STEPS, tokens, when } from "../format.ts";
+import {
+  ago,
+  cachePct,
+  errMsg,
+  eur,
+  eur4,
+  exact,
+  niceMax,
+  pct100,
+  plural,
+  short,
+  speed,
+  TOKEN_STEPS,
+  tokens,
+  when,
+} from "../format.ts";
 import { asBy, asRange, BYS, clientLabel, colorOf, poolLabel, RANGE_DAYS, RANGES, winLabel } from "../labels.ts";
 import { handlers, pref } from "../state.ts";
 import { toast } from "../toast.ts";
@@ -329,6 +345,8 @@ const dashBody = (
                   h("th", {}, "Key"),
                   h("th", {}, "Model"),
                   h("th", { class: "n" }, "Tokens in / out"),
+                  h("th", { class: "n" }, "Cache"),
+                  h("th", { class: "n" }, "Speed"),
                   h("th", { class: "n" }, "Cost"),
                 ),
               ),
@@ -358,6 +376,8 @@ const dashBody = (
                       "n",
                       r.prompt_tokens !== null ? `${r.prompt_tokens} / ${r.completion_tokens ?? 0}` : "—",
                     ),
+                    td("Cache", "n", cachePct(r.cached_tokens, r.prompt_tokens)),
+                    td("Speed", "n", speed(r.completion_tokens ?? 0, genMs(r.latency_ms, r.ttft_ms))),
                     td("Cost", "n", eur4(r.cost_eur)),
                   ),
                 ),
@@ -548,7 +568,15 @@ const chartCard = (u: UsageResponse, a: AggStatus, range: UsageRange, by: UsageB
   ].flatMap((x) => (x ? [x] : []));
 };
 
-type TableRow = { requests: number; tokens_in: number; tokens_out: number; tokens_cached: number; total: number };
+type TableRow = {
+  requests: number;
+  tokens_in: number;
+  tokens_out: number;
+  tokens_cached: number;
+  gen_tokens: number;
+  gen_ms: number;
+  total: number;
+};
 const usageTable = (u: UsageResponse, by: UsageBy, label: (n: string) => string): HTMLElement | null => {
   if (!u.series.length) return null;
   const row = (name: string, i: number | null, r: TableRow): HTMLElement =>
@@ -565,6 +593,8 @@ const usageTable = (u: UsageResponse, by: UsageBy, label: (n: string) => string)
       td("Tokens in", "n", exact(r.tokens_in)),
       td("Tokens out", "n", exact(r.tokens_out)),
       td("Cached", "n", exact(r.tokens_cached)),
+      td("Cache %", "n", cachePct(r.tokens_cached, r.tokens_in)),
+      td("Speed", "n", speed(r.gen_tokens, r.gen_ms)),
       td("Cost", "n", eur4(r.total)),
     );
   return h(
@@ -584,6 +614,8 @@ const usageTable = (u: UsageResponse, by: UsageBy, label: (n: string) => string)
           h("th", { class: "n" }, "Tokens in"),
           h("th", { class: "n" }, "Tokens out"),
           h("th", { class: "n" }, "Cached"),
+          h("th", { class: "n" }, "Cache %"),
+          h("th", { class: "n" }, "Speed"),
           h("th", { class: "n" }, "Cost"),
         ),
       ),

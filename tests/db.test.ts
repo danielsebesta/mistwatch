@@ -18,8 +18,19 @@ describe("db", () => {
       old.exec("INSERT INTO ledger(ts,account,pool,cost_eur,source) VALUES(1,'a','vibe',0.5,'proxy')");
       old.close();
       const db = openDb(path);
-      db.addLedger({ ts: 2, account: "a", pool: "vibe", cost_eur: 0.1, source: "proxy", route: "level 3, score 9" });
-      expect(db.recent(5).map((r) => r.route)).toEqual(["level 3, score 9", null]);
+      db.addLedger({
+        ts: 2,
+        account: "a",
+        pool: "vibe",
+        cost_eur: 0.1,
+        source: "proxy",
+        route: "level 3, score 9",
+        ttft_ms: 120,
+      });
+      expect(db.recent(5).map((r) => [r.route, r.ttft_ms])).toEqual([
+        ["level 3, score 9", 120],
+        [null, null],
+      ]);
       db.close();
       openDb(path).close();
     } finally {
