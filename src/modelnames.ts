@@ -16,6 +16,7 @@ export const BUILTIN: [RegExp, string][] = [
   ],
   [/^(zai-)?glm-5-3$|^zai-glm-(5|latest)$|^glm-5-latest$/, "GLM 5.3"],
   [/^(zai-)?glm-5-3-flash$/, "GLM 5.3 Flash"],
+  [/^(zai-)?glm-5-4$/, "GLM 5.4"],
   [/^(zai-)?glm-5-3-flash-vibe-free$/, "GLM 5.3 Flash (Free)"],
   [/^(zai-)?glm-5-2$/, "GLM 5.2"],
   [/^deepseek-v4-1-flash(-1017)?$/, "DeepSeek V4.1 Flash"],

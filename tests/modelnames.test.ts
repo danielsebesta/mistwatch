@@ -8,6 +8,7 @@ describe("autoname", () => {
   it.each([
     ["zai-glm-5-3-flash", "GLM 5.3 Flash"],
     ["zai-glm-5-3", "GLM 5.3"],
+    ["zai-glm-5-4", "GLM 5.4"],
     ["mistral-large-4-0", "Mistral Large 4"],
     ["ministral-3b-2512", "Ministral 3B (2512)"],
     ["deepseek-v4-1-flash-1017", "DeepSeek V4.1 Flash (1017)"],

@@ -5,6 +5,7 @@ export const PRICES_USD: Record<string, Price> = {
   // Medium 3.5: deprecated, no official price; unverified third-party figure.
   "mistral-medium-3-5": { input: 1.5, output: 7.5, cached: null },
   "zai-glm-5-3": { input: 1.4, output: 4.4, cached: 0.14 },
+  "zai-glm-5-4": { input: 1.4, output: 4.4, cached: 0.14 },
   "zai-glm-5-3-flash": { input: 0.15, output: 0.5, cached: 0.03 },
   "deepseek-v4-1-flash-1017": { input: 0.3, output: 1.2, cached: 0.007 },
   "ministral-3-14b": { input: 0.2, output: 0.2, cached: 0.02 },
@@ -46,6 +47,7 @@ export const ALIASES: Record<string, string> = {
   "zai-glm-5": "zai-glm-5-3",
   "zai-glm-latest": "zai-glm-5-3",
   "glm-5-latest": "zai-glm-5-3",
+  "glm-5-latest-short": "zai-glm-5-3",
   "glm-5-2": "zai-glm-5-2",
   "codestral-latest": "codestral",
   "codestral-2508": "codestral",
