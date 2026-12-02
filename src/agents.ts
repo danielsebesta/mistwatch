@@ -14,8 +14,6 @@ export const models = (): ModelSpec[] => {
     seen.add(st.model);
     out.push([st.model, builtin(st.model) ?? autoname(st.model), st.ctx, st.vision]);
   }
-  // Included with Vibe Code; offered by name, the router does not pick it.
-  out.push(["zai-glm-5-3-flash-vibe-free", "GLM 5.3 Flash (Free)", 1_048_576, true]);
   return out;
 };
 // The names Mistwatch itself uses for its three router models.
@@ -81,7 +79,7 @@ export const llmsTxt = (base: string): string => `# Mistwatch
 
 ## Models
 
-- \`auto\` picks the model and the reasoning effort for each request; you cannot set the effort. A small model rates how hard the request is from the prompt, the project instructions (such as AGENTS.md) and what the agent has done so far. Price and the budget that is left then decide between choices of similar strength. For GLM 5.3 Flash it tries the free Vibe variant first and falls back to the paid one for ten minutes when that is refused. When the chosen model fails, the gateway tries the closest other model by itself; \`x-mw-routed\` names the one that answered.
+- \`auto\` picks the model and the reasoning effort for each request; you cannot set the effort. A small model rates how hard the request is from the prompt, the project instructions (such as AGENTS.md) and what the agent has done so far. Price and the budget that is left then decide between choices of similar strength. When the chosen model fails, the gateway tries the closest other model by itself; \`x-mw-routed\` names the one that answered.
 - Any Mistral model id is forwarded unchanged. \`GET /v1/models\` lists the upstream models.
 
 ## What a client should handle

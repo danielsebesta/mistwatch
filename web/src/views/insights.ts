@@ -24,7 +24,6 @@ const KIND: Record<string, string> = {
   http: "Mistral error",
   timeout: "Timed out",
   network: "Connection failed",
-  "free-refused": "Free variant refused",
 };
 const table = (head: [string, boolean][], rows: HTMLElement[]): HTMLElement =>
   h(
@@ -159,7 +158,7 @@ const failuresCard = (f: InsightsResponse["failures"]): HTMLElement => {
     "Failures and fallbacks",
     f.total === 0 && f.fallbacks === 0
       ? "Nothing failed in this period."
-      : `${exact(f.upstream)} upstream failures (errors, timeouts, refused free variant), ${exact(f.refused_by_budget)} requests refused because no budget had room, and ${exact(f.fallbacks)} requests answered by a fallback model after the first choice failed.`,
+      : `${exact(f.upstream)} upstream failures (errors, timeouts, lost connections), ${exact(f.refused_by_budget)} requests refused because no budget had room, and ${exact(f.fallbacks)} requests answered by a fallback model after the first choice failed.`,
     f.items.length
       ? table(
           [

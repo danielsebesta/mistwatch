@@ -99,7 +99,7 @@ export type UsageRow = {
   latency_ms: number | null;
   ttft_ms: number | null;
 };
-// A call Mistwatch could not complete: refused by its own budget, or failed upstream (kind: budget, http, timeout, network, free-refused).
+// A call Mistwatch could not complete: refused by its own budget, or failed upstream (kind: budget, http, timeout, network).
 export type FailureInsert = {
   ts: number;
   kind: string;

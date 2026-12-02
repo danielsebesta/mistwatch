@@ -15,6 +15,8 @@ describe("agents.models", () => {
     expect(ids).toContain("mistral-small-2603");
     expect(ids).toContain("zai-glm-5-3");
     expect(m.length).toBeGreaterThan(3);
+    // the free Vibe variant is no longer offered
+    expect(ids.some((id) => id.includes("vibe-free"))).toBe(false);
   });
 });
 

@@ -506,7 +506,7 @@ describe("proxy routing, limits and shutdown", () => {
     expect(r.headers.get("x-mw-routed")).toContain("mistral-small-2603");
     expect(upstreamModel).toBe("mistral-small-2603");
   });
-  it("tries the free GLM Flash on the Vibe pool only and falls back to the paid one for a while", async () => {
+  it("sends GLM Flash to the paid model and never to the free Vibe variant", async () => {
     const seen: string[] = [];
     const st = baseState((_u, init) => {
       const b = bodyOf(init);
@@ -518,7 +518,7 @@ describe("proxy routing, limits and shutdown", () => {
         });
       }
       seen.push(m);
-      return m === "zai-glm-5-3-flash-vibe-free" ? new Response("{}", { status: 429 }) : okJson();
+      return okJson();
     });
     seedPool(st, "a", "vibe", 0, 127.5);
     const p = createProxy(st);
@@ -536,12 +536,9 @@ describe("proxy routing, limits and shutdown", () => {
     seen.length = 0;
     const r1 = await ask(1);
     expect(r1.status).toBe(200);
-    expect(seen).toEqual(["zai-glm-5-3-flash-vibe-free", "zai-glm-5-3-flash"]);
-    const r2 = await ask(2);
-    expect(r2.status).toBe(200);
-    expect(seen).toEqual(["zai-glm-5-3-flash-vibe-free", "zai-glm-5-3-flash", "zai-glm-5-3-flash"]);
-    // the refusal of the free variant is recorded once; the cooldown spares the following requests
-    expect(st.db.failureRows(0, 1e12).map((f) => [f.kind, f.status])).toEqual([["free-refused", 429]]);
+    expect(r1.headers.get("x-mw-pool")).toBe("vibe");
+    expect(seen).toEqual(["zai-glm-5-3-flash"]);
+    expect(st.db.failureRows(0, 1e12)).toEqual([]);
   });
   it("lets a stream that keeps sending data outlive the total timeout", async () => {
     const chunk = (t: string): Uint8Array =>
@@ -1101,7 +1098,6 @@ describe("vibe_only", () => {
 
 describe("auto falls back to another model", () => {
   const FLASH = "zai-glm-5-3-flash";
-  const FREE = "zai-glm-5-3-flash-vibe-free";
   const VIBE = { ...AUTH, "user-agent": "Mistral-Vibe/3.1.1" };
   const billing = (pool: string): Response => json({ type: `billing_${pool}_budget_exhausted` }, 402);
   const modelOf = (init: RequestInit | undefined): string => {
@@ -1131,12 +1127,12 @@ describe("auto falls back to another model", () => {
     return { st, seen, ask, p };
   };
   it("stays on the Vibe pool when a model is billed to the empty API budget, and blocks only that model", async () => {
-    const { st, seen, ask } = setup((m) => (m === FREE || m === FLASH ? billing("api") : okJson()));
+    const { st, seen, ask } = setup((m) => (m === FLASH ? billing("api") : okJson()));
     const r = await ask();
     expect(r.status).toBe(200);
     expect(r.headers.get("x-mw-pool")).toBe("vibe");
     expect(r.headers.get("x-mw-routed")).toContain("mistral-large-4-0");
-    expect(seen).toEqual([`${FREE} vibe-key`, `${FLASH} vibe-key`, "mistral-large-4-0 vibe-key"]);
+    expect(seen).toEqual([`${FLASH} vibe-key`, "mistral-large-4-0 vibe-key"]);
     expect(st.blockedUntil.has(blockKey("a", "vibe"))).toBe(false);
     expect(st.blockedUntil.has(blockKey("a", "vibe", FLASH))).toBe(true);
     seen.length = 0;
@@ -1169,11 +1165,11 @@ describe("auto falls back to another model", () => {
     expect(r.status).toBe(200);
     expect(r.headers.get("x-mw-pool")).toBe("api");
     expect(st.blockedUntil.has(blockKey("a", "vibe"))).toBe(true);
-    expect(seen.filter((x) => x.endsWith("vibe-key")).length).toBe(2);
+    expect(seen.filter((x) => x.endsWith("vibe-key")).length).toBe(1);
   });
   for (const status of [400, 404, 422, 429, 500, 503]) {
     it(`moves to another model after an upstream ${status}`, async () => {
-      const { ask } = setup((m) => (m === FREE || m === FLASH ? json({}, status) : okJson()));
+      const { ask } = setup((m) => (m === FLASH ? json({}, status) : okJson()));
       const r = await ask({ stream: false });
       expect(r.status).toBe(200);
       expect(r.headers.get("x-mw-routed")).toContain("mistral-large-4-0");
@@ -1187,13 +1183,12 @@ describe("auto falls back to another model", () => {
     );
   it("answers from another model when a stream never starts", async () => {
     const { st, seen } = setup((m, _k, init) => {
-      if (m === FREE) return json({}, 402);
       return m === FLASH ? hang(init) : new Response(SSE, { status: 200 });
     });
     const r = await streamed(st);
     expect(r.status).toBe(200);
     expect(await r.text()).toContain("[DONE]");
-    expect(seen).toEqual([`${FREE} vibe-key`, `${FLASH} vibe-key`, "mistral-large-4-0 vibe-key"]);
+    expect(seen).toEqual([`${FLASH} vibe-key`, "mistral-large-4-0 vibe-key"]);
   });
   it("gives up after two attempts that never start", async () => {
     const { st, seen } = setup((_m, _k, init) => hang(init));
@@ -1207,7 +1202,7 @@ describe("auto falls back to another model", () => {
     const r = await ask();
     expect(r.status).toBe(429);
     expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);
-    expect(new Set(seen.map((x) => x.split(" ")[0])).size).toBe(6);
+    expect(new Set(seen.map((x) => x.split(" ")[0])).size).toBe(5);
     const again = await ask();
     expect(again.status).toBe(429);
     expect(await errType(again)).toBe("mistwatch_budget_exhausted");
@@ -1216,8 +1211,8 @@ describe("auto falls back to another model", () => {
   it("does not repeat a bad request on a second account", async () => {
     const { seen, ask } = setup(() => json({}, 400));
     expect((await ask()).status).toBe(400);
-    // free Flash plus five models, once each
-    expect(seen.length).toBe(6);
+    // the five models of the ladder, once each
+    expect(seen.length).toBe(5);
   });
   it("keeps an explicitly chosen model", async () => {
     const { seen, p } = setup(() => json({}, 500));

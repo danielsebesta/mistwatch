@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS ledger(
 );
 CREATE INDEX IF NOT EXISTS ix_ledger ON ledger(account, pool, ts);
 CREATE INDEX IF NOT EXISTS ix_ledger_ts ON ledger(ts);
-CREATE TABLE IF NOT EXISTS failures(  -- calls that did not complete: budget, http, timeout, network, free-refused
+CREATE TABLE IF NOT EXISTS failures(  -- calls that did not complete: budget, http, timeout, network
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL, kind TEXT NOT NULL, account TEXT, pool TEXT, client TEXT, model TEXT, endpoint TEXT, status INTEGER
 );

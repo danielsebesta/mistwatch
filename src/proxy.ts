@@ -56,10 +56,6 @@ const BODY_HINT = "Raise max_body_mb under [server] in config.toml, or send less
 export const STREAM_MAX_S = 3600;
 export const BLOCK_S = 600;
 export const BLOCK_429_S = 30;
-// The free GLM Flash is tried first for auto; a failure parks it for this long.
-export const FREE_FLASH = "zai-glm-5-3-flash-vibe-free";
-export const PAID_FLASH = "zai-glm-5-3-flash";
-export const FREE_COOLDOWN_S = 600;
 // Answers that another account may not give; anything else is about the model or the request.
 const ACCOUNT_ERRORS: ReadonlySet<number> = new Set([401, 402, 403, 429]);
 // auto stops switching models after this many attempts that never started answering.
@@ -300,7 +296,6 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
   const keyRl = createRateLimiter({ limit: kLim, windowS: kWin });
   const queue = createQueue({ concurrency: opts.concurrency ?? 8, maxPending: opts.maxPending ?? 64 });
   const drainCtrl = new AbortController();
-  let freeUntil = 0;
   const errResp = (e: AppError): Response =>
     Response.json(proxyErrorBody(e), { status: e.status, headers: errorHeaders(e) });
   const forward = async (req: Request, ip: string): Promise<Response> => {
@@ -558,28 +553,18 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
     // Models refused as billed to the other budget. That can be about this request (a side call such as a title)
     // and not the model, so they are blocked only once another model answers the same request on that pool.
     const doubted: { cand: Cand; model: string }[] = [];
-    let freeOk = auto && Date.now() / 1000 >= freeUntil;
-    const parkFree = (why: string): void => {
-      console.warn(`free ${FREE_FLASH} ${why}; using ${PAID_FLASH} for ${FREE_COOLDOWN_S}s`);
-      freeUntil = Date.now() / 1000 + FREE_COOLDOWN_S;
-      freeOk = false;
-    };
     for (let i = 0; i < plan.length; i++) {
       const next = plan[i];
       if (next === undefined || failedOptions.has(next.option)) continue;
       const { option, cand } = next;
       const isBlocked = (m?: string): boolean =>
         (st.blockedUntil.get(blockKey(cand.account.name, cand.pool, m)) ?? 0) > Date.now() / 1000;
-      // The free variant belongs to Vibe Code, so it is only tried on the Vibe pool.
-      const free = freeOk && option.model === PAID_FLASH && cand.pool === "vibe" && !isBlocked(FREE_FLASH);
-      model = free ? FREE_FLASH : option.model;
+      model = option.model;
       if (cand.status !== null && (isBlocked() || isBlocked(model ?? ""))) {
         skipped += 1;
         continue;
       }
-      sendBody = free
-        ? encode({ ...parsed, model: FREE_FLASH, reasoning_effort: option.decision?.effort })
-        : option.body;
+      sendBody = option.body;
       const [price] = st.prices.lookup(option.model);
       const estIn = estimateTokens(sendBody.length);
       const est = ((estIn * price.input + estOut * price.output) / 1e6) * cfg.usd_to_eur;
@@ -674,23 +659,11 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
         if (!connect) failures.push({ retryable: true, error: err });
         if (timedOut) timeouts += 1;
         if (timeouts >= MAX_AUTO_TIMEOUTS) break;
-        if (free) {
-          parkFree("did not answer");
-          i--;
-        } else if (!connect) failedOptions.add(option);
+        if (!connect) failedOptions.add(option);
         continue;
       }
       clearTimeout(firstByteTimer);
-      if (resp.status >= 400) noteFailure(free ? "free-refused" : "http", resp.status, model, cand);
-      if (free && resp.status >= 400) {
-        // The free variant refused (quota, not offered on this key, ...): use the paid model for a while.
-        await resp.arrayBuffer().catch(() => null);
-        parkFree(`answered ${resp.status}`);
-        res?.release();
-        heldResolve();
-        i--;
-        continue;
-      }
+      if (resp.status >= 400) noteFailure("http", resp.status, model, cand);
       try {
         if (cand.status !== null && resp.status >= 400 && (auto || ACCOUNT_ERRORS.has(resp.status))) {
           const raw = new Uint8Array(await resp.arrayBuffer());
