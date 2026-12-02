@@ -1,6 +1,8 @@
 <h1 align="center">
-  <img src="https://raw.githubusercontent.com/danielsebesta/mistwatch/main/web/public/favicon.svg" alt="" height="20" align="top">
-  Mistwatch
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/danielsebesta/mistwatch/main/web/public/logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/danielsebesta/mistwatch/main/web/public/logo.svg" alt="Mistwatch" width="440">
+  </picture>
 </h1>
 
 <p align="center">A local proxy for Mistral AI that tracks your budgets and gives your coding tools one <code>auto</code> model.</p>
