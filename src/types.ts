@@ -99,6 +99,42 @@ export type UsageRow = {
   latency_ms: number | null;
   ttft_ms: number | null;
 };
+// A call Mistwatch could not complete: refused by its own budget, or failed upstream (kind: budget, http, timeout, network, free-refused).
+export type FailureInsert = {
+  ts: number;
+  kind: string;
+  account?: string | null | undefined;
+  pool?: string | null | undefined;
+  client?: string | null | undefined;
+  model?: string | null | undefined;
+  endpoint?: string | null | undefined;
+  status?: number | null | undefined;
+};
+export type FailureRow = {
+  ts: number;
+  kind: string;
+  account: string | null;
+  pool: string | null;
+  client: string | null;
+  model: string | null;
+  endpoint: string | null;
+  status: number | null;
+};
+export type InsightRow = {
+  ts: number;
+  pool: string;
+  client: string | null;
+  model: string | null;
+  endpoint: string | null;
+  source: string;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  cached_tokens: number | null;
+  cost_eur: number;
+  latency_ms: number | null;
+  ttft_ms: number | null;
+  route: string | null;
+};
 export type ClientSpend = { client: string; account: string; pool: string; n: number; cost_eur: number };
 export type WindowStatus = {
   name: string;

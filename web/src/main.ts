@@ -8,12 +8,20 @@ import { act, badge, errState } from "./ui.ts";
 import { viewAccounts } from "./views/accounts.ts";
 import { viewAuth } from "./views/auth.ts";
 import { viewDash } from "./views/dashboard.ts";
+import { viewInsights } from "./views/insights.ts";
 import { viewKeys } from "./views/keys.ts";
 import { viewSettings } from "./views/settings.ts";
 
 type RouteDef = [label: string, icon: IconName, view: (main: HTMLElement) => void];
-const ROUTES: { "": RouteDef; "#/accounts": RouteDef; "#/keys": RouteDef; "#/settings": RouteDef } = {
+const ROUTES: {
+  "": RouteDef;
+  "#/insights": RouteDef;
+  "#/accounts": RouteDef;
+  "#/keys": RouteDef;
+  "#/settings": RouteDef;
+} = {
   "": ["Overview", "overview", viewDash],
+  "#/insights": ["Insights", "insights", viewInsights],
   "#/accounts": ["Accounts", "accounts", viewAccounts],
   "#/keys": ["API keys", "key", viewKeys],
   "#/settings": ["Settings", "settings", viewSettings],

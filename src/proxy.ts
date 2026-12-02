@@ -22,6 +22,7 @@ import {
   toAppError,
 } from "./errors.ts";
 import { flattenJson, flattenSse, wantsFlat } from "./flatten.ts";
+import { FELL_BACK } from "./insights.ts";
 import type { Reservation } from "./queue.ts";
 import { createQueue } from "./queue.ts";
 import { createRateLimiter } from "./ratelimit.ts";
@@ -358,7 +359,25 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
           const vibeKey = (cls === "vibe" || urlPath.startsWith("/v1/connectors")) && "vibe" in a.keys;
           return [{ account: a, pool: vibeKey ? "vibe" : (Object.keys(a.keys)[0] ?? cls), status: null }];
         })();
+    // what did not complete is kept for the insights page; a failed write must never fail the request
+    const noteFailure = (kind: string, status: number | null, model: string | null, cand?: Cand): void => {
+      try {
+        st.db.addFailure({
+          ts: Date.now() / 1000,
+          kind,
+          status,
+          model,
+          account: cand?.account.name ?? null,
+          pool: cand?.pool ?? null,
+          client: client?.name ?? null,
+          endpoint: urlPath,
+        });
+      } catch (e) {
+        console.error("cannot record a failure:", e);
+      }
+    };
     if (cands.length === 0) {
+      noteFailure("budget", 429, model);
       const info = exhaustedInfo(st, now, cls);
       throw asException(errors.budget(info.retry_after, info.pools));
     }
@@ -646,6 +665,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
         const connect = retryable(e);
         const err = upstreamErr(e);
         const code = isAppError(err) ? err.code : null;
+        noteFailure(code === "mistwatch_upstream_timeout" ? "timeout" : "network", null, model, cand);
         // Only a stream's first-byte limit is short enough to be worth another try.
         const timedOut = code === "mistwatch_upstream_timeout" && wantStream;
         const switchable = auto && !drainCtrl.signal.aborted && (timedOut || code === "mistwatch_upstream");
@@ -661,6 +681,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
         continue;
       }
       clearTimeout(firstByteTimer);
+      if (resp.status >= 400) noteFailure(free ? "free-refused" : "http", resp.status, model, cand);
       if (free && resp.status >= 400) {
         // The free variant refused (quota, not offered on this key, ...): use the paid model for a while.
         await resp.arrayBuffer().catch(() => null);
@@ -732,7 +753,10 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
           client: client?.name ?? null,
           model,
           endpoint: urlPath,
-          route: option.decision === null ? null : routeNote(option.decision),
+          route:
+            option.decision === null
+              ? null
+              : routeNote(option.decision) + (option !== first && first.model ? `${FELL_BACK}${first.model}` : ""),
           ttft: null,
           estIn,
           t0,
@@ -799,6 +823,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
       return respond(failure.body, failure.status, h);
     }
     if (attempts === 0 && skipped > 0) {
+      noteFailure("budget", 429, model);
       const models = options.flatMap((o) => (o.model === null ? [""] : [o.model]));
       const info = exhaustedInfo(st, Date.now() / 1000, cls, models);
       throw asException(errors.budget(info.retry_after, info.pools));

@@ -231,6 +231,9 @@ describe("security guards", () => {
     for (const range of ["constructor", "__proto__", "toString", "hasOwnProperty"])
       expect((await api(app, `/api/usage?range=${range}`, { headers: authed(cookie) })).status).toBe(400);
     expect((await api(app, "/api/ledger?limit=abc", { headers: authed(cookie) })).status).toBe(400);
+    expect((await api(app, "/api/insights?range=bogus", { headers: authed(cookie) })).status).toBe(400);
+    for (const range of ["constructor", "__proto__", "toString"])
+      expect((await api(app, `/api/insights?range=${range}`, { headers: authed(cookie) })).status).toBe(400);
     expect((await api(app, "/api/signin/nope", { headers: authed(cookie) })).status).toBe(404);
     expect((await api(app, "/api/signin/nope", { method: "DELETE", headers: authed(cookie) })).status).toBe(404);
   });
@@ -561,6 +564,11 @@ describe("proxy keys lifecycle", () => {
     expect(usageR.status).toBe(200);
     const u: unknown = await usageR.json();
     expect(isRec(u) && Array.isArray(u.series)).toBe(true);
+    const insightsR = await api(app, "/api/insights", { headers: authed(cookie) });
+    expect(insightsR.status).toBe(200);
+    const ins: unknown = await insightsR.json();
+    expect(isRec(ins) && Array.isArray(ins.models) && ins.requests === upstream.length).toBe(true);
+    expect((await api(app, "/api/insights")).status).toBe(401);
     const summary = await api(app, "/api/summary", { headers: authed(cookie) });
     expect(summary.status).toBe(200);
     expect(must(st.lastSync)).toBeGreaterThan(0);

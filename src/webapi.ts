@@ -3,13 +3,14 @@ import { getConnInfo } from "@hono/node-server/conninfo";
 import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import * as v from "valibot";
-import type { AccountView, Pool, StatusResponse } from "../shared/api.ts";
+import type { AccountView, Pool, StatusResponse, UsageRange } from "../shared/api.ts";
 import { type Adopted, adoptAccount, adoptKey } from "./adopt.ts";
 import { render, TOOL_ORDER } from "./agents.ts";
 import { boostInfo, poolStatusDict, startBoost } from "./budget.ts";
 import { keyFor } from "./config.ts";
 import { type AppException, apiErrorBody, appError, asException, errorHeaders, errors, isAppError } from "./errors.ts";
 import { summarize } from "./groups.ts";
+import { insights, SPAN_S } from "./insights.ts";
 import { fetchOwner } from "./owner.ts";
 import { createLoginLockout, createRateLimiter, type RateLimiter } from "./ratelimit.ts";
 import { truthy } from "./router.ts";
@@ -259,6 +260,12 @@ export const createWebApi = (st: State, opts: WebApiOpts = {}): Hono => {
     const by = c.req.query("by") ?? "model";
     if (!Object.hasOwn(RANGES, range) || !DIMENSIONS.includes(by)) throw apiError(400, "Unknown range or grouping.");
     return c.json(usage(st.db, range, by, Date.now() / 1000, st.names));
+  });
+  api.get("/insights", (c) => {
+    requireUser(c);
+    const range = c.req.query("range") ?? "7d";
+    if (!Object.hasOwn(SPAN_S, range)) throw apiError(400, "Unknown range.");
+    return c.json(insights(st.db, st.prices, st.names, range as UsageRange, Date.now() / 1000));
   });
   api.get("/ledger", (c) => {
     requireUser(c);

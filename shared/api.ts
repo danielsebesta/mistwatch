@@ -106,6 +106,65 @@ export type UsageResponse = {
   gen_tokens: number;
   gen_ms: number;
 };
+// ---------- insights ----------
+export type InsightModel = { model: string; name: string; requests: number; cost_eur: number };
+export type InsightRoute = {
+  key: string;
+  label: string;
+  requests: number;
+  cost_eur: number;
+  models: InsightModel[];
+};
+export type InsightModelRow = InsightModel & {
+  avg_cost_eur: number;
+  avg_prompt_tokens: number;
+  cache_pct: number | null;
+  ttft_p50_ms: number | null;
+  ttft_p95_ms: number | null;
+  tok_s_p50: number | null;
+  failures: number;
+  as_fallback: number;
+};
+export type InsightExpensive = {
+  ts: number;
+  model: string | null;
+  name: string | null;
+  client: string | null;
+  cost_eur: number;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  cached_tokens: number | null;
+  route: string | null;
+};
+export type InsightFailure = {
+  model: string | null;
+  name: string | null;
+  kind: string;
+  status: number | null;
+  count: number;
+};
+export type InsightExternal = { pool: string; seen_eur: number; external_eur: number };
+export type InsightsResponse = {
+  range: UsageRange;
+  requests: number;
+  cost_eur: number;
+  routing: {
+    auto_requests: number;
+    direct_requests: number;
+    groups: InsightRoute[];
+    auto_cost_eur: number;
+    // what the same auto requests would have cost on one fixed model
+    reference_model: string;
+    reference_name: string;
+    reference_cost_eur: number;
+  };
+  cache: { prompt_tokens: number; cached_tokens: number; hit_pct: number | null; saved_eur: number; paid_eur: number };
+  router: { calls: number; cost_eur: number; share_pct: number | null; rated_requests: number };
+  models: InsightModelRow[];
+  expensive: InsightExpensive[];
+  failures: { total: number; refused_by_budget: number; upstream: number; fallbacks: number; items: InsightFailure[] };
+  external: InsightExternal[];
+};
 export type LedgerRow = {
   id: number;
   ts: number;

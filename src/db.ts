@@ -1,7 +1,16 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { ClientSpend, LedgerInsert, LedgerRow, Snapshot, UsageRow } from "./types.ts";
+import type {
+  ClientSpend,
+  FailureInsert,
+  FailureRow,
+  InsightRow,
+  LedgerInsert,
+  LedgerRow,
+  Snapshot,
+  UsageRow,
+} from "./types.ts";
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS ledger(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -14,6 +23,11 @@ CREATE TABLE IF NOT EXISTS ledger(
 );
 CREATE INDEX IF NOT EXISTS ix_ledger ON ledger(account, pool, ts);
 CREATE INDEX IF NOT EXISTS ix_ledger_ts ON ledger(ts);
+CREATE TABLE IF NOT EXISTS failures(  -- calls that did not complete: budget, http, timeout, network, free-refused
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL, kind TEXT NOT NULL, account TEXT, pool TEXT, client TEXT, model TEXT, endpoint TEXT, status INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_failures_ts ON failures(ts);
 CREATE TABLE IF NOT EXISTS snapshots(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL, account TEXT NOT NULL, pool TEXT NOT NULL,
@@ -123,6 +137,9 @@ export type DB = {
   rowsSince(account: string | string[], pool: string, since: number): [number, number][];
   sumCost(since: number, until: number): number;
   usageRows(since: number, until: number): UsageRow[];
+  insightRows(since: number, until: number): InsightRow[];
+  addFailure(f: FailureInsert): void;
+  failureRows(since: number, until: number): FailureRow[];
   recent(limit?: number): LedgerRow[];
   byClientSince(since: number): ClientSpend[];
   tx<T>(fn: () => T): T;
@@ -255,6 +272,53 @@ export const openDb = (path: string): DB => {
           cached_tokens: optNum(r.cached_tokens),
           latency_ms: optNum(r.latency_ms),
           ttft_ms: optNum(r.ttft_ms),
+        })),
+    insightRows: (since, until) =>
+      stmt(
+        "SELECT ts, pool, client, model, endpoint, source, prompt_tokens, completion_tokens, cached_tokens, cost_eur, latency_ms, ttft_ms, route FROM ledger WHERE ts>=? AND ts<? ORDER BY ts",
+      )
+        .all(since, until)
+        .map((r) => ({
+          ts: num(r.ts),
+          pool: str(r.pool),
+          client: optStr(r.client),
+          model: optStr(r.model),
+          endpoint: optStr(r.endpoint),
+          source: str(r.source),
+          prompt_tokens: optNum(r.prompt_tokens),
+          completion_tokens: optNum(r.completion_tokens),
+          cached_tokens: optNum(r.cached_tokens),
+          cost_eur: num(r.cost_eur),
+          latency_ms: optNum(r.latency_ms),
+          ttft_ms: optNum(r.ttft_ms),
+          route: optStr(r.route),
+        })),
+    addFailure: (f) => {
+      stmt("INSERT INTO failures(ts,kind,account,pool,client,model,endpoint,status) VALUES(?,?,?,?,?,?,?,?)").run(
+        f.ts,
+        f.kind,
+        f.account ?? null,
+        f.pool ?? null,
+        f.client ?? null,
+        f.model ?? null,
+        f.endpoint ?? null,
+        f.status ?? null,
+      );
+    },
+    failureRows: (since, until) =>
+      stmt(
+        "SELECT ts, kind, account, pool, client, model, endpoint, status FROM failures WHERE ts>=? AND ts<? ORDER BY ts",
+      )
+        .all(since, until)
+        .map((r) => ({
+          ts: num(r.ts),
+          kind: str(r.kind),
+          account: optStr(r.account),
+          pool: optStr(r.pool),
+          client: optStr(r.client),
+          model: optStr(r.model),
+          endpoint: optStr(r.endpoint),
+          status: optNum(r.status),
         })),
     recent: (limit = 50) => stmt("SELECT * FROM ledger ORDER BY ts DESC LIMIT ?").all(limit).map(mapLedgerRow),
     byClientSince: (since) =>

@@ -408,6 +408,7 @@ describe("proxy budget gate and retries", () => {
     const r2 = await p.handle(jreq("/v1/chat/completions", { model: "mistral-large-4-0" }, AUTH));
     expect(r2.status).toBe(429);
     expect(await errType(r2)).toBe("mistwatch_budget_exhausted");
+    expect(st.db.failureRows(0, 1e12).map((f) => [f.kind, f.status])).toEqual([["budget", 429]]);
     release();
     const res1 = await r1;
     expect(res1.status).toBe(200);
@@ -447,6 +448,9 @@ describe("proxy budget gate and retries", () => {
     expect(r.status).toBe(200);
     expect(seen).toEqual(["Bearer vibe-key", "Bearer api-key"]);
     expect(must(st.blockedUntil.get(blockKey("a", "vibe", "m")))).toBeGreaterThan(0);
+    // the 429 that was routed around is kept for the insights page
+    const failed = st.db.failureRows(0, 1e12);
+    expect(failed.map((f) => [f.kind, f.status, f.pool, f.model])).toEqual([["http", 429, "vibe", "m"]]);
   });
   it("retries a connect failure on the next candidate but not post-send failures", async () => {
     calls.length = 0;
@@ -536,6 +540,8 @@ describe("proxy routing, limits and shutdown", () => {
     const r2 = await ask(2);
     expect(r2.status).toBe(200);
     expect(seen).toEqual(["zai-glm-5-3-flash-vibe-free", "zai-glm-5-3-flash", "zai-glm-5-3-flash"]);
+    // the refusal of the free variant is recorded once; the cooldown spares the following requests
+    expect(st.db.failureRows(0, 1e12).map((f) => [f.kind, f.status])).toEqual([["free-refused", 429]]);
   });
   it("lets a stream that keeps sending data outlive the total timeout", async () => {
     const chunk = (t: string): Uint8Array =>
