@@ -14,6 +14,8 @@ export const models = (): ModelSpec[] => {
     seen.add(st.model);
     out.push([st.model, builtin(st.model) ?? autoname(st.model), st.ctx, st.vision]);
   }
+  // Offered by name so it can be picked by hand; the router does not use it (Mistral has not put it in Vibe yet).
+  out.push(["zai-glm-5-4", "GLM 5.4", 1_048_576, true]);
   return out;
 };
 // The names Mistwatch itself uses for its three router models.
