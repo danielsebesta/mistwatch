@@ -444,7 +444,8 @@ describe("harness planners", () => {
     const list = Array.isArray(doc.providers) ? doc.providers : [];
     expect(list).toHaveLength(2);
     expect(list[1]).toMatchObject({ name: "mistwatch", api_base: `${BASE}/v1` });
-    expect(Array.isArray(doc.models) ? doc.models : []).toHaveLength(2);
+    // Auto and GLM 5.4 are written next to the model that was there
+    expect(Array.isArray(doc.models) ? doc.models : []).toHaveLength(3);
   });
   it("replaces every stale mistwatch block and keeps the custom fields of the first", () => {
     const old =
@@ -461,7 +462,8 @@ describe("harness planners", () => {
         extra: "keep",
       },
     ]);
-    expect(Array.isArray(doc.models) ? doc.models : []).toHaveLength(2);
+    // Auto and GLM 5.4 are written next to the model that was there
+    expect(Array.isArray(doc.models) ? doc.models : []).toHaveLength(3);
   });
   it("does not report ok while a second mistwatch block is stale", () => {
     const stale = `${vibe(BASE)}\n[[providers]]\nname = "mistwatch"\napi_base = "http://127.0.0.1:1/v1"\n`;
@@ -695,12 +697,30 @@ describe("planToml allowed_models", () => {
   it("adds auto to a multi-line allowlist, once", () => {
     const raw = 'allowed_models = [\n    "a",\n    "b",\n]\n';
     const out = planToml(raw, "http://h:1") ?? "";
-    expect(list(out)).toEqual(["auto", "a", "b"]);
+    expect(list(out)).toEqual(["auto", "zai-glm-5-4", "a", "b"]);
     expect(planToml(out, "http://h:1")).toBeNull();
   });
   it("adds auto to a one-line allowlist and leaves a missing one alone", () => {
-    expect(list(planToml('allowed_models = ["a"]\n', "http://h:1") ?? "")).toEqual(["auto", "a"]);
+    expect(list(planToml('allowed_models = ["a"]\n', "http://h:1") ?? "")).toEqual(["auto", "zai-glm-5-4", "a"]);
     expect(list(planToml("x = 1\n", "http://h:1") ?? "")).toBeUndefined();
+  });
+});
+describe("planToml offers GLM 5.4", () => {
+  it("writes a model block to pick by hand, once, and leaves an existing one alone", () => {
+    const out = planToml("x = 1\n", "http://h:1") ?? "";
+    const glm = (parse(out).models as Record<string, unknown>[]).find((m) => m.name === "zai-glm-5-4");
+    expect(glm).toMatchObject({
+      provider: "mistwatch",
+      alias: "zai-glm-5-4",
+      display_name: "GLM 5.4",
+      max_context_length: 1048576,
+      supports_images: true,
+      thinking: "max",
+    });
+    expect(planToml(out, "http://h:1")).toBeNull();
+    const own = `${out}\n`.replace('thinking = "max"', 'thinking = "high"');
+    expect(planToml(own, "http://h:1")).toBeNull();
+    expect((parse(own).models as Record<string, unknown>[]).filter((m) => m.name === "zai-glm-5-4").length).toBe(1);
   });
 });
 describe("planToml repoints models", () => {
@@ -751,8 +771,8 @@ describe("planToml legacy auto models", () => {
     const raw = `allowed_models = [\n    "auto-fast",\n    "auto-max",\n    "auto",\n    "a",\n]\n\n${blocks.join("\n")}`;
     const out = planToml(raw, "http://h:1") ?? "";
     const doc = parse(out);
-    expect(doc.allowed_models).toEqual(["auto", "a"]);
-    expect((doc.models as Record<string, unknown>[]).map((m) => m.name)).toEqual(["auto"]);
+    expect(doc.allowed_models).toEqual(["zai-glm-5-4", "auto", "a"]);
+    expect((doc.models as Record<string, unknown>[]).map((m) => m.name)).toEqual(["auto", "zai-glm-5-4"]);
   });
 });
 

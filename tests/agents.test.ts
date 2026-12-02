@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dumpJson, llmsTxt, models, render, TOOL_ORDER, vibe } from "../src/agents.ts";
+import { dumpJson, llmsTxt, models, render, TOOL_ORDER, VIBE_EXTRA, vibe } from "../src/agents.ts";
 import { LADDER } from "../src/router.ts";
 
 const BASE = "http://127.0.0.1:8787";
@@ -16,8 +16,9 @@ describe("agents.models", () => {
     expect(ids).toContain("mistral-small-2603");
     expect(ids).toContain("zai-glm-5-3");
     expect(m.length).toBeGreaterThan(3);
-    // GLM 5.4 can be picked by hand, but auto never routes to it
-    expect(ids).toContain("zai-glm-5-4");
+    // GLM 5.4 is written to the config to pick by hand; auto never routes to it
+    expect(VIBE_EXTRA.map(([id]) => id)).toContain("zai-glm-5-4");
+    expect(ids).not.toContain("zai-glm-5-4");
     expect(LADDER.map((s) => s.model)).not.toContain("zai-glm-5-4");
     // the free Vibe variant is no longer offered
     expect(ids.some((id) => id.includes("vibe-free"))).toBe(false);

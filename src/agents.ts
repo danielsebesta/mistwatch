@@ -14,8 +14,6 @@ export const models = (): ModelSpec[] => {
     seen.add(st.model);
     out.push([st.model, builtin(st.model) ?? autoname(st.model), st.ctx, st.vision]);
   }
-  // Offered by name so it can be picked by hand; the router does not use it (Mistral has not put it in Vibe yet).
-  out.push(["zai-glm-5-4", "GLM 5.4", 1_048_576, true]);
   return out;
 };
 // The names Mistwatch itself uses for its three router models.
@@ -31,6 +29,17 @@ max_context_length = ${ctx}
 supports_images = true
 # Mistwatch picks the reasoning effort itself, so Vibe has no effort to offer.
 thinking_levels = ["off"]
+`;
+// Models written to the Vibe config next to Auto, to pick by hand. The router never chooses them.
+export const VIBE_EXTRA: readonly ModelSpec[] = [["zai-glm-5-4", "GLM 5.4", 1_048_576, true]];
+export const vibeExtraBlock = ([name, label, ctx, vision]: ModelSpec): string => `[[models]]
+name = "${name}"
+provider = "mistwatch"
+alias = "${name}"
+display_name = "${label}"
+max_context_length = ${ctx}
+supports_images = ${vision}
+thinking = "max"
 `;
 // Vibe Desktop signs in to Mistral itself and never sends a key to a "mistral" provider that is not on a Mistral host,
 // so for the Desktop the provider is "generic" (it uses the key) and asks Mistwatch to flatten the thinking chunks.
@@ -48,6 +57,8 @@ ${
 }
 # Pick these in Vibe to let Mistwatch choose the model.
 ${VIBE_AUTO.map(vibeAutoBlock).join("\n")}
+# Pick by hand: the router does not use it.
+${VIBE_EXTRA.map(vibeExtraBlock).join("\n")}
 # Or set provider = "mistwatch" on the models you already use.
 `;
 export const TOOLS: Record<AgentTool, { label: string; path: string; language: string }> = {

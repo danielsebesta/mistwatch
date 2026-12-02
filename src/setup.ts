@@ -20,7 +20,7 @@ import type { Interface } from "node:readline/promises";
 import { WriteStream } from "node:tty";
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { parse } from "smol-toml";
-import { ENV, FLAT_HEADERS, TOOLS, VIBE_AUTO, vibe, vibeAutoBlock } from "./agents.ts";
+import { ENV, FLAT_HEADERS, TOOLS, VIBE_AUTO, VIBE_EXTRA, vibe, vibeAutoBlock, vibeExtraBlock } from "./agents.ts";
 import { createBudgetEngine } from "./budget.ts";
 import { CONFIG_TEMPLATE, clientBaseUrl, configPath } from "./config.ts";
 import { checkKey, persistToken, TOKEN_ENV } from "./envtoken.ts";
@@ -409,23 +409,26 @@ export const planToml = (raw: string | null, base: string, wantDesktop = false):
   const eol = raw.includes("\r\n") ? "\r\n" : "\n";
   const desktop = wantDesktop || isDesktopProvider(raw);
   const autoNames = VIBE_AUTO.map(([n]) => n);
+  // Auto and the models offered next to it all belong in a non-empty allowed_models list
+  const wantedNames = [...autoNames, ...VIBE_EXTRA.map(([n]) => n)];
   const missingAuto = (text: string): string[] => {
     const m = parse(text).models;
     const have = new Set(Array.isArray(m) ? m.flatMap((x) => (isRec(x) ? [x.name, x.alias] : [])) : []);
-    return autoNames.filter((n) => !have.has(n));
+    return wantedNames.filter((n) => !have.has(n));
   };
   const withAuto = (text: string): string => {
     const miss = missingAuto(text);
-    const add = VIBE_AUTO.filter(([n]) => miss.includes(n));
-    return add.length === 0
-      ? text
-      : `${text.trimEnd()}${eol}${eol}${add.map(vibeAutoBlock).join("\n").replace(/\n/g, eol)}`;
+    const add = [
+      ...VIBE_AUTO.filter(([n]) => miss.includes(n)).map(vibeAutoBlock),
+      ...VIBE_EXTRA.filter(([n]) => miss.includes(n)).map(vibeExtraBlock),
+    ];
+    return add.length === 0 ? text : `${text.trimEnd()}${eol}${eol}${add.join("\n").replace(/\n/g, eol)}`;
   };
   // Vibe hides every model that is not in a non-empty allowed_models list
   const allowAuto = (text: string): string => {
     const list = parse(text).allowed_models;
     if (!Array.isArray(list) || list.length === 0) return text;
-    const add = autoNames.filter((n) => !list.includes(n));
+    const add = wantedNames.filter((n) => !list.includes(n));
     if (add.length === 0) return text;
     const next = text.replace(
       /^(allowed_models\s*=\s*\[)([ \t]*\r?\n[ \t]*|[ \t]*)/m,
