@@ -472,6 +472,29 @@ describe("proxy budget gate and retries", () => {
     expect(r.status).toBe(200);
     expect(n).toBe(2);
   });
+  it("answers a Cloudflare error page with a short JSON error", async () => {
+    const page = () =>
+      new Response("<!DOCTYPE html><title>502: Bad gateway</title>", {
+        status: 502,
+        headers: { "content-type": "text/html; charset=UTF-8" },
+      });
+    const st = createState(mkCfg([acct("a1", { api: "k1" })]), fakeFetch(page));
+    seedPool(st, "a1", "api", 0, 12.75);
+    const r = await createProxy(st).handle(jreq("/v1/chat/completions", { model: "m" }, AUTH));
+    expect(r.status).toBe(502);
+    expect(r.headers.get("content-type")).toContain("application/json");
+    const body = (await r.json()) as { error: { type: string; message: string } };
+    expect(body.error.type).toBe("mistwatch_upstream_down");
+    expect(body.error.message).not.toContain("<");
+    // auto reaches the same end when every model answers with the page
+    const st2 = createState(mkCfg([acct("a1", { api: "k1" })]), fakeFetch(page));
+    seedPool(st2, "a1", "api", 0, 12.75);
+    const r2 = await createProxy(st2).handle(
+      jreq("/v1/chat/completions", { model: "auto", messages: [{ role: "user", content: "hi" }] }, AUTH),
+    );
+    expect(r2.headers.get("content-type")).toContain("application/json");
+    expect(await r2.text()).not.toContain("<!DOCTYPE");
+  });
   it("does not retry unknown failures after send", async () => {
     calls.length = 0;
     const st = createState(

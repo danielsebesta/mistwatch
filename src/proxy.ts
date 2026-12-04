@@ -118,6 +118,9 @@ const extractUsage = (obj: Record<string, unknown>): [number, number, number] | 
   const cached = asInt(pickTruthy([u.num_cached_tokens, det.cached_tokens]));
   return [asInt(pickTruthy([u.prompt_tokens])), asInt(pickTruthy([u.completion_tokens])), cached];
 };
+// A 5xx that is a web page (Cloudflare's "Bad gateway") is no use to an API client; it gets a short JSON error instead.
+const errorPage = (status: number, contentType: string): boolean =>
+  status >= 500 && contentType.toLowerCase().startsWith("text/html");
 const retryable = (e: unknown): boolean =>
   e instanceof TypeError && isRec(e.cause) && typeof e.cause.code === "string" && CONNECT_CODES.has(e.cause.code);
 const respond = (body: ConstructorParameters<typeof Response>[0], status: number, headers: Headers): Response =>
@@ -780,6 +783,8 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
         }
         bookJson(ctx, resp.status, content);
         heldResolve();
+        if (errorPage(resp.status, resp.headers.get("content-type") ?? ""))
+          throw asException(errors.upstreamDown(resp.status));
         return respond(flat ? flattenJson(content) : content, resp.status, hdrs);
       } catch (e) {
         res?.release();
@@ -791,6 +796,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
     const failure = failures.find((f) => f.retryable) ?? failures[0];
     if (failure !== undefined) {
       if ("error" in failure) throw failure.error;
+      if (errorPage(failure.status, failure.ct)) throw asException(errors.upstreamDown(failure.status));
       const h = new Headers({ "content-type": failure.ct });
       if (failure.status === 429) h.set("retry-after", failure.retryAfter ?? String(BLOCK_429_S));
       return respond(failure.body, failure.status, h);

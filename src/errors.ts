@@ -78,6 +78,14 @@ export const errors = {
       502,
       "Could not get a usable answer from Mistral on any account (network error or rejected key). Check the connection and the account keys in the web UI, then try again.",
     ),
+  // Mistral or the network in front of it (Cloudflare) answered with an error page instead of JSON.
+  upstreamDown: (status: number): AppError =>
+    appError(
+      "mistwatch_upstream_down",
+      status === 503 || status === 504 ? status : 502,
+      `Mistral's servers are not answering properly right now (they replied ${status} with a web page, not an API answer). This is on Mistral's side, not your key or Mistwatch. Try again in a minute.`,
+      { retryAfter: 5 },
+    ),
   upstreamTimeout: (seconds?: number, phase: "first_byte" | "total" | "idle" = "total"): AppError => {
     const t = seconds === undefined ? "" : ` within ${waitText(seconds)}`;
     const msg =
