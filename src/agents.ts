@@ -31,7 +31,11 @@ supports_images = true
 thinking_levels = ["off"]
 `;
 // Models written to the Vibe config next to Auto, to pick by hand. The router never chooses them.
-export const VIBE_EXTRA: readonly ModelSpec[] = [["zai-glm-5-4", "GLM 5.4", 1_048_576, true]];
+export const VIBE_EXTRA: readonly ModelSpec[] = [
+  ["zai-glm-5-4", "GLM 5.4", 1_048_576, true],
+  ["mistral-5-nano", "Mistral 5 Nano", 1_048_576, true],
+  ["mistral-5-flash", "Mistral 5 Flash", 1_048_576, true],
+];
 export const vibeExtraBlock = ([name, label, ctx, vision]: ModelSpec): string => `[[models]]
 name = "${name}"
 provider = "mistwatch"

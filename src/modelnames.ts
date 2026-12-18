@@ -4,6 +4,8 @@ import { LADDER } from "./router.ts";
 import type { Account, CatalogEntry, FetchLike, ModelListing, NameSource } from "./types.ts";
 export const REFRESH_AFTER_S = 12 * 3600;
 export const BUILTIN: [RegExp, string][] = [
+  [/^mistral-5-nano$|^mistral-5-0-nano$/, "Mistral 5 Nano"],
+  [/^mistral-5-flash$|^mistral-5-0-flash$/, "Mistral 5 Flash"],
   [/^mistral-large-4(-0)?$|^mistral-large-latest$/, "Mistral Large 4"],
   [/^mistral-large-2512$/, "Mistral Large 3"],
   [
