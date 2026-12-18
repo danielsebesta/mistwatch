@@ -444,8 +444,8 @@ describe("harness planners", () => {
     const list = Array.isArray(doc.providers) ? doc.providers : [];
     expect(list).toHaveLength(2);
     expect(list[1]).toMatchObject({ name: "mistwatch", api_base: `${BASE}/v1` });
-    // Auto and GLM 5.4 are written next to the model that was there
-    expect(Array.isArray(doc.models) ? doc.models : []).toHaveLength(3);
+    // Auto, GLM 5.4 and Mistral 5 are written next to the model that was there
+    expect(Array.isArray(doc.models) ? doc.models : []).toHaveLength(5);
   });
   it("replaces every stale mistwatch block and keeps the custom fields of the first", () => {
     const old =
@@ -462,8 +462,8 @@ describe("harness planners", () => {
         extra: "keep",
       },
     ]);
-    // Auto and GLM 5.4 are written next to the model that was there
-    expect(Array.isArray(doc.models) ? doc.models : []).toHaveLength(3);
+    // Auto, GLM 5.4 and Mistral 5 are written next to the model that was there
+    expect(Array.isArray(doc.models) ? doc.models : []).toHaveLength(5);
   });
   it("does not report ok while a second mistwatch block is stale", () => {
     const stale = `${vibe(BASE)}\n[[providers]]\nname = "mistwatch"\napi_base = "http://127.0.0.1:1/v1"\n`;
@@ -697,11 +697,17 @@ describe("planToml allowed_models", () => {
   it("adds auto to a multi-line allowlist, once", () => {
     const raw = 'allowed_models = [\n    "a",\n    "b",\n]\n';
     const out = planToml(raw, "http://h:1") ?? "";
-    expect(list(out)).toEqual(["auto", "zai-glm-5-4", "a", "b"]);
+    expect(list(out)).toEqual(["auto", "zai-glm-5-4", "mistral-5-nano", "mistral-5-flash", "a", "b"]);
     expect(planToml(out, "http://h:1")).toBeNull();
   });
   it("adds auto to a one-line allowlist and leaves a missing one alone", () => {
-    expect(list(planToml('allowed_models = ["a"]\n', "http://h:1") ?? "")).toEqual(["auto", "zai-glm-5-4", "a"]);
+    expect(list(planToml('allowed_models = ["a"]\n', "http://h:1") ?? "")).toEqual([
+      "auto",
+      "zai-glm-5-4",
+      "mistral-5-nano",
+      "mistral-5-flash",
+      "a",
+    ]);
     expect(list(planToml("x = 1\n", "http://h:1") ?? "")).toBeUndefined();
   });
 });
@@ -771,8 +777,13 @@ describe("planToml legacy auto models", () => {
     const raw = `allowed_models = [\n    "auto-fast",\n    "auto-max",\n    "auto",\n    "a",\n]\n\n${blocks.join("\n")}`;
     const out = planToml(raw, "http://h:1") ?? "";
     const doc = parse(out);
-    expect(doc.allowed_models).toEqual(["zai-glm-5-4", "auto", "a"]);
-    expect((doc.models as Record<string, unknown>[]).map((m) => m.name)).toEqual(["auto", "zai-glm-5-4"]);
+    expect(doc.allowed_models).toEqual(["zai-glm-5-4", "mistral-5-nano", "mistral-5-flash", "auto", "a"]);
+    expect((doc.models as Record<string, unknown>[]).map((m) => m.name)).toEqual([
+      "auto",
+      "zai-glm-5-4",
+      "mistral-5-nano",
+      "mistral-5-flash",
+    ]);
   });
 });
 
