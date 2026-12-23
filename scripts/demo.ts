@@ -469,11 +469,25 @@ const createFakeMistral = (data: DemoData): Hono => {
     if (!account) return c.json({ detail: "Invalid API key" }, 401);
     const out: Record<string, unknown> = {};
     for (const b of data.accountBudgets.get(account) ?? []) {
+      const pct = b.initial > 0 ? (b.used / b.initial) * 100 : 0;
+      const resets = new Date(b.resetAt * 1000).toISOString();
+      const week = {
+        name: "week",
+        amount: b.initial / 3,
+        usage_percentage: 62,
+        included: true,
+        resets_at: new Date(Date.now() + 2.5 * 86_400_000).toISOString(),
+      };
+      // the shape Mistral answers with from 15 January 2027: no initial_budget, the amounts are in the windows
       out[b.pool === "vibe" ? "vibe_budget" : "api_budget"] = {
-        initial_budget: b.initial,
-        usage_percentage: b.initial > 0 ? (b.used / b.initial) * 100 : 0,
-        reset_at: new Date(b.resetAt * 1000).toISOString(),
+        included: b.initial > 0,
+        usage_percentage: pct,
+        reset_at: resets,
         currency: "EUR",
+        windows: [
+          { name: "month", amount: b.initial, used: b.used, usage_percentage: pct, included: true, resets_at: resets },
+          ...(b.pool === "vibe" ? [week] : []),
+        ],
       };
     }
     return c.json(out);

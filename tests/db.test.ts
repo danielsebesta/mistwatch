@@ -37,6 +37,35 @@ describe("db", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it("adds the weekly limit column to snapshots made before it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "mw-db-"));
+    try {
+      const path = join(dir, "old.db");
+      const old = new DatabaseSync(path);
+      old.exec(
+        "CREATE TABLE snapshots(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, account TEXT NOT NULL, pool TEXT NOT NULL, used_eur REAL NOT NULL, initial_eur REAL NOT NULL, reset_at REAL NOT NULL, currency TEXT)",
+      );
+      old.exec("INSERT INTO snapshots(ts,account,pool,used_eur,initial_eur,reset_at) VALUES(1,'a','vibe',5,255,500)");
+      old.close();
+      const db = openDb(path);
+      expect(db.latestSnapshot("a", "vibe")).toMatchObject({ initial_eur: 255, plan_week: null });
+      const plan_week = { pct: 25, amount: null, resets_at: 400 };
+      db.addSnapshot({
+        ts: 2,
+        account: "a",
+        pool: "vibe",
+        used_eur: 6,
+        initial_eur: 255,
+        reset_at: 500,
+        currency: "EUR",
+        plan_week,
+      });
+      expect(db.latestSnapshot("a", "vibe")?.plan_week).toEqual(plan_week);
+      db.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it("snapshots roundtrip and pick the latest", () => {
     const db = openDb(":memory:");
     db.addSnapshot({

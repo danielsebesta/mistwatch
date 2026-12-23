@@ -1,8 +1,8 @@
-import type { SessionResponse, SummaryResponse, WindowTotal } from "../../shared/api.ts";
+import type { PlanWeekUse, SessionResponse, SummaryResponse, WindowTotal } from "../../shared/api.ts";
 import { api, signOut } from "./api.ts";
 import { entriesOf, h, type IconName, ic, logoMark, qs } from "./dom.ts";
 import { errMsg, eur, pct100, when } from "./format.ts";
-import { legal, POOL } from "./labels.ts";
+import { legal, POOL, winLabel } from "./labels.ts";
 import { disposeView, handlers, session } from "./state.ts";
 import { act, badge, errState } from "./ui.ts";
 import { viewAccounts } from "./views/accounts.ts";
@@ -30,7 +30,8 @@ type RouteKey = keyof typeof ROUTES;
 const isRoute = (x: string): x is RouteKey => Object.hasOwn(ROUTES, x);
 
 // the spending limits of each period, small, in the sidebar
-const limitRows = (box: HTMLElement, w: [string, WindowTotal][]): void => {
+const limitRows = (box: HTMLElement, w: [string, WindowTotal][], week: PlanWeekUse | null): void => {
+  const weekPct = week ? pct100(week.pct) : 0;
   box.replaceChildren(
     h("span", { class: "xs mut" }, "Limits right now"),
     ...w.map(([name, t]) => {
@@ -48,6 +49,24 @@ const limitRows = (box: HTMLElement, w: [string, WindowTotal][]): void => {
         h("span", { class: "mini" }, h("i", { class: tone, style: `width:${pct}%` })),
       );
     }),
+    // Mistral's own weekly limit, reported as a percentage
+    week
+      ? h(
+          "div",
+          { class: "lim", title: week.resets_at ? `Resets ${when(week.resets_at)}` : "The weekly limit of the plan" },
+          h("span", { class: "sm" }, winLabel("plan_week")),
+          h(
+            "span",
+            { class: `num xs ${weekPct < 100 ? "mut" : "tx-bad"}` },
+            weekPct < 100 ? `${100 - Math.round(weekPct)}% left` : "none left",
+          ),
+          h(
+            "span",
+            { class: "mini" },
+            h("i", { class: weekPct >= 95 ? "bad" : weekPct >= 80 ? "warn" : "", style: `width:${weekPct}%` }),
+          ),
+        )
+      : "",
   );
 };
 
@@ -64,12 +83,16 @@ const loadSummary = async (): Promise<void> => {
   const lim = document.querySelector<HTMLElement>(".side-lim");
   if (lim) {
     if (a)
-      limitRows(lim, [
-        ["5 hours", a.windows["5h"]],
-        ["Day", a.windows.day],
-        ["Week", a.windows.week],
-        ["Month", a.month],
-      ]);
+      limitRows(
+        lim,
+        [
+          ["5 hours", a.windows["5h"]],
+          ["Day", a.windows.day],
+          ["Week", a.windows.week],
+          ["Month", a.month],
+        ],
+        a.plan_week,
+      );
     else lim.replaceChildren();
   }
   els.forEach((el) => {

@@ -17,6 +17,8 @@ export type UserRow = { id: number; username: string; created: number };
 export type PoolWindow = { cap: number; spent: number; room: number; retry_at: number | null };
 export type WindowTotal = { cap: number; spent: number; room: number };
 export type MonthBudget = { cap: number; spent: number; room: number };
+// Mistral's own weekly limit (Pro and Max plans); null while Mistral reports none.
+export type PlanWeekUse = { pct: number; resets_at: number | null };
 export type PoolStatus = {
   account: string;
   pool: Pool;
@@ -34,7 +36,8 @@ export type PoolStatus = {
   blocked_by: string | null;
   retry_at: number | null;
   month: MonthBudget;
-  windows: Record<WindowName, PoolWindow>;
+  windows: Record<WindowName, PoolWindow>; // plus "plan_week" while Mistral reports a weekly limit
+  plan_week: PlanWeekUse | null;
   blocked_temporarily: boolean;
   enabled: boolean;
 };
@@ -48,6 +51,7 @@ export type AggStatus = {
   room_eur: number;
   fair_daily_eur: number;
   windows: Record<WindowName, WindowTotal>;
+  plan_week: PlanWeekUse | null;
   blocked: boolean;
   retry_at: number | null;
   reset_at: number | null;

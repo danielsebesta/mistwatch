@@ -1,9 +1,11 @@
 import { periodStart } from "../shared/period.ts";
 import type { DB } from "./db.ts";
 import { createReservationLedger, type Reservation } from "./queue.ts";
-import type { Limits, PoolStatus, PoolStatusDict, WindowStatus } from "./types.ts";
+import type { Limits, PlanWeekUse, PoolStatus, PoolStatusDict, WindowStatus } from "./types.ts";
 export const DAY = 86400;
 export const WINDOWS: Record<string, number> = { "5h": 5 / 24, day: 1.0, week: 7.0 };
+// Mistral's own weekly limit, next to the pacing windows above, which are Mistwatch's.
+export const PLAN_WEEK = "plan_week";
 export const MIN_DAYS_LEFT = 1 / 24;
 export const BOOST_HOURS = 5;
 const localDay = (t: number): string => {
@@ -51,6 +53,21 @@ export const poolRetryAt = (st: PoolStatus): number | null => {
   if (b === "month") return st.month_retry_at;
   return st.windows[b]?.retry_at ?? null;
 };
+// Mistral's weekly limit over several budgets, weighted by their size. A budget without one counts with its month,
+// so 100 % means that none of them has anything left.
+export const planWeekOf = (sts: PoolStatus[]): PlanWeekUse | null => {
+  const own = sts.filter((s) => s.initial > 0 && sts.some((o) => o.pool === s.pool && o.plan_week));
+  const weeks = own.flatMap((s) => (s.plan_week ? [s.plan_week] : []));
+  if (!weeks.length) return null;
+  let total = 0;
+  let used = 0;
+  for (const s of own) {
+    total += s.initial;
+    used += s.initial * Math.min(Math.max(s.plan_week?.pct ?? (s.used / s.initial) * 100, 0), 100);
+  }
+  const resets = weeks.flatMap((w) => (w.resets_at === null ? [] : [w.resets_at]));
+  return { pct: roundTo(used / total, 2), resets_at: resets.length ? Math.min(...resets) : null };
+};
 const f64 = new DataView(new ArrayBuffer(8));
 // Round half to even on the exact binary value, then the nearest double of the decimal result
 export const roundTo = (x: number, digits: number): number => {
@@ -95,6 +112,7 @@ export const poolStatusDict = (st: PoolStatus): PoolStatusDict => ({
       { cap: roundTo(w.cap, 4), spent: roundTo(w.spent, 4), room: roundTo(w.room, 4), retry_at: w.retry_at },
     ]),
   ),
+  plan_week: st.plan_week && { pct: roundTo(st.plan_week.pct, 2), resets_at: st.plan_week.resets_at },
 });
 export type BudgetEngine = {
   readonly db: DB;
@@ -170,6 +188,7 @@ export const createBudgetEngine = (db: DB, limits: Limits): BudgetEngine => {
       days_left: daysLeft,
       snapshot_age_s: t - snap.ts,
       windows: {},
+      plan_week: null,
       month_room: monthRoom,
       month_retry_at: monthRoom <= 0 ? snap.reset_at : null,
       inflight: heldBy(members.includes(account) ? members : [...members, account], pool),
@@ -195,6 +214,30 @@ export const createBudgetEngine = (db: DB, limits: Limits): BudgetEngine => {
       // the reset empties every window, so no wait outlasts it
       if (retry !== null && !rolled) retry = Math.min(retry, snap.reset_at + 1);
       st.windows[name] = { name, length_days: length, cap, spent, room, retry_at: retry };
+    }
+    const week = snap.plan_week;
+    if (week) {
+      const over = week.resets_at !== null && t >= week.resets_at;
+      const resetsAt = over ? null : week.resets_at;
+      let pct = over ? 0 : week.pct;
+      if (week.amount !== null && week.amount > 0) {
+        const since = over && week.resets_at !== null ? Math.max(week.resets_at, snap.ts) : snap.ts;
+        const spent = (week.amount * pct) / 100 + db.costBetween(members, pool, since);
+        const room = week.amount - spent;
+        pct = (spent / week.amount) * 100;
+        st.windows[PLAN_WEEK] = {
+          name: PLAN_WEEK,
+          length_days: 7,
+          cap: week.amount,
+          spent,
+          room,
+          retry_at: room <= 0 ? resetsAt : null,
+        };
+      } else if (pct >= 100) {
+        // only a percentage is known: nothing to pace by, but a spent week still stops the pool
+        st.windows[PLAN_WEEK] = { name: PLAN_WEEK, length_days: 7, cap: 0, spent: 0, room: 0, retry_at: resetsAt };
+      }
+      st.plan_week = { pct, resets_at: resetsAt };
     }
     return st;
   };

@@ -603,6 +603,40 @@ describe("proxy routing, limits and shutdown", () => {
     expect(lj.pools.map((x) => x.pool).sort()).toEqual(["api", "vibe"]);
     expect(Object.keys(lj.pools[0]?.windows ?? {}).sort()).toEqual(["5h", "day", "week"]);
   });
+  it("passes Mistral's weekly limit on to Vibe and answers 429 once it is spent", async () => {
+    const st = baseState(() => okJson());
+    const now = Date.now() / 1000;
+    const week = (pct: number, ts: number) =>
+      st.db.addSnapshot({
+        ts,
+        account: "a",
+        pool: "vibe",
+        used_eur: 20,
+        initial_eur: 255,
+        reset_at: now + 14 * 86400,
+        currency: "EUR",
+        plan_week: { pct, amount: 60, resets_at: now + 86400 },
+      });
+    week(40, now + 1);
+    st.cfg.limits.fallback_to_other_pool = false;
+    const p = createProxy(st);
+    const windows = async () => {
+      const r = await p.handle(req("/v1/billing/budget", { headers: AUTH }));
+      return ((await r.json()) as { vibe_budget: { included: boolean; windows: Record<string, unknown>[] } })
+        .vibe_budget;
+    };
+    const b = await windows();
+    expect(b.included).toBe(true);
+    expect(b.windows.map((w) => w.name)).toEqual(["month", "week"]);
+    expect(b.windows[1]?.usage_percentage).toBe(40);
+    const UA = { ...AUTH, "user-agent": "Mistral-Vibe/3.2.9" };
+    expect((await p.handle(jreq("/v1/chat/completions", { model: "m", max_tokens: 5 }, UA))).status).toBe(200);
+    week(100, now + 2);
+    const r = await p.handle(jreq("/v1/chat/completions", { model: "m", max_tokens: 5 }, UA));
+    expect(r.status).toBe(429);
+    expect(await r.text()).toContain('"plan_week"');
+    expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(80_000);
+  });
   it("turns thinking chunks into reasoning_content only when x-mw-flat-content asks", async () => {
     const parts = [
       { type: "thinking", thinking: [{ type: "text", text: "hmm" }], closed: true },

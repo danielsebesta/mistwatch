@@ -5,6 +5,7 @@ import {
   boostInfo,
   createBudgetEngine,
   DAY,
+  planWeekOf,
   poolBlockedBy,
   poolRetryAt,
   poolRoom,
@@ -14,13 +15,14 @@ import {
 import { defaultLimits } from "../src/config.ts";
 import { type DB, openDb } from "../src/db.ts";
 import { createPriceBook } from "../src/pricing.ts";
-import type { Limits, PoolStatus } from "../src/types.ts";
+import type { Limits, PlanWeek, PoolStatus } from "../src/types.ts";
 import { close, must } from "./helpers.ts";
 
+const now0 = () => Date.UTC(2026, 11, 1, 12) / 1000;
 const mk = (initial = 127.5, used = 0, daysLeft = 30, lim: Partial<Limits> = {}): [DB, BudgetEngine, number] => {
   const db = openDb(":memory:");
   // fixed, so the start of the period (one month before the reset) does not move with the calendar
-  const now = Date.UTC(2026, 11, 1, 12) / 1000;
+  const now = now0();
   db.addSnapshot({
     ts: now,
     account: "a",
@@ -115,6 +117,70 @@ describe("budget pacing", () => {
     const s = must(eng.status("a", "vibe", 0));
     close(s.snapshot_age_s, -now);
     expect(must(s.windows.week).spent).toBe(0);
+  });
+});
+describe("Mistral's weekly limit", () => {
+  const withWeek = (plan_week: PlanWeek | null): [DB, BudgetEngine, number] => {
+    const [db, eng, now] = mk(255, 50);
+    db.addSnapshot({
+      ts: now,
+      account: "w",
+      pool: "vibe",
+      used_eur: 50,
+      initial_eur: 255,
+      reset_at: now + 20 * DAY,
+      currency: "EUR",
+      plan_week,
+    });
+    return [db, eng, now];
+  };
+  it("is absent while Mistral reports none", () => {
+    const [, eng, now] = withWeek(null);
+    const s = must(eng.status("w", "vibe", now));
+    expect(s.plan_week).toBeNull();
+    expect(Object.keys(s.windows)).toEqual(["5h", "day", "week"]);
+    expect(planWeekOf([s])).toBeNull();
+  });
+  it("counts spending since the snapshot and blocks until its reset", () => {
+    const [db, eng, now] = withWeek({ pct: 90, amount: 60, resets_at: now0() + 2 * DAY });
+    expect(win(must(eng.status("w", "vibe", now)), "plan_week").room).toBeCloseTo(6);
+    db.addLedger({ ts: now + 60, account: "w", pool: "vibe", cost_eur: 6.1, source: "proxy" });
+    const s = must(eng.status("w", "vibe", now + 120));
+    expect(poolRoom(s)).toBeLessThanOrEqual(0);
+    expect(must(s.plan_week).pct).toBeGreaterThan(100);
+    expect(win(s, "plan_week").retry_at).toBe(now + 2 * DAY);
+  });
+  it("starts again at its reset without waiting for a sync", () => {
+    const [db, eng, now] = withWeek({ pct: 100, amount: 60, resets_at: now0() + DAY });
+    expect(poolBlockedBy(must(eng.status("w", "vibe", now)))).toBe("plan_week");
+    expect(poolRetryAt(must(eng.status("w", "vibe", now)))).toBe(now + DAY);
+    db.addLedger({ ts: now + DAY + 60, account: "w", pool: "vibe", cost_eur: 3, source: "proxy" });
+    const s = must(eng.status("w", "vibe", now + DAY + 120));
+    expect(s.plan_week).toEqual({ pct: 5, resets_at: null });
+    expect(poolBlockedBy(s)).toBeNull();
+  });
+  it("stops only at 100 % when Mistral gives no amount", () => {
+    const [, open, now] = withWeek({ pct: 99, amount: null, resets_at: now0() + DAY });
+    expect(poolBlockedBy(must(open.status("w", "vibe", now)))).toBeNull();
+    const [, spent] = withWeek({ pct: 100, amount: null, resets_at: now0() + DAY });
+    expect(poolBlockedBy(must(spent.status("w", "vibe", now)))).toBe("plan_week");
+    expect(poolRetryAt(must(spent.status("w", "vibe", now)))).toBe(now + DAY);
+  });
+  it("adds up budgets by size, one without a weekly limit by its month", () => {
+    const [db, eng, now] = withWeek({ pct: 100, amount: 60, resets_at: now0() + DAY });
+    const add = (used: number) =>
+      db.addSnapshot({
+        ts: now,
+        account: "free",
+        pool: "vibe",
+        used_eur: used,
+        initial_eur: 85,
+        reset_at: now + 20 * DAY,
+        currency: "EUR",
+      });
+    add(17);
+    const both = () => planWeekOf([must(eng.status("w", "vibe", now)), must(eng.status("free", "vibe", now))]);
+    expect(both()).toEqual({ pct: 80, resets_at: now + DAY });
   });
 });
 describe("pricing", () => {

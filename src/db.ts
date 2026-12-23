@@ -8,6 +8,7 @@ import type {
   InsightRow,
   LedgerInsert,
   LedgerRow,
+  PlanWeek,
   Snapshot,
   UsageRow,
 } from "./types.ts";
@@ -31,7 +32,8 @@ CREATE INDEX IF NOT EXISTS ix_failures_ts ON failures(ts);
 CREATE TABLE IF NOT EXISTS snapshots(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL, account TEXT NOT NULL, pool TEXT NOT NULL,
-  used_eur REAL NOT NULL, initial_eur REAL NOT NULL, reset_at REAL NOT NULL, currency TEXT
+  used_eur REAL NOT NULL, initial_eur REAL NOT NULL, reset_at REAL NOT NULL, currency TEXT,
+  plan_week TEXT  -- Mistral's own weekly limit as JSON {pct, amount, resets_at}, when it reports one
 );
 CREATE INDEX IF NOT EXISTS ix_snap ON snapshots(account, pool, ts);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
@@ -69,6 +71,17 @@ const num = (v: unknown): number => {
 };
 const optStr = (v: unknown): string | null => (v === null || v === undefined ? null : str(v));
 const optNum = (v: unknown): number | null => (v === null || v === undefined ? null : num(v));
+const mapPlanWeek = (v: unknown): PlanWeek | null => {
+  if (typeof v !== "string") return null;
+  try {
+    const o = JSON.parse(v) as Partial<PlanWeek> | null;
+    return o && typeof o.pct === "number"
+      ? { pct: o.pct, amount: o.amount ?? null, resets_at: o.resets_at ?? null }
+      : null;
+  } catch {
+    return null;
+  }
+};
 const mapSnapshot = (r: Row): Snapshot => ({
   ts: num(r.ts),
   account: str(r.account),
@@ -77,6 +90,7 @@ const mapSnapshot = (r: Row): Snapshot => ({
   initial_eur: num(r.initial_eur),
   reset_at: num(r.reset_at),
   currency: optStr(r.currency),
+  plan_week: mapPlanWeek(r.plan_week),
 });
 const mapLedgerRow = (r: Row): LedgerRow => ({
   id: num(r.id),
@@ -153,17 +167,14 @@ export const openDb = (path: string): DB => {
   conn.exec("PRAGMA foreign_keys=ON");
   conn.exec(SCHEMA);
   // databases from before these columns
-  const have = new Set(
-    conn
-      .prepare("PRAGMA table_info(ledger)")
-      .all()
-      .map((c) => c.name),
-  );
-  for (const [name, type] of [
-    ["route", "TEXT"],
-    ["ttft_ms", "INTEGER"],
-  ] as const)
-    if (!have.has(name)) conn.exec(`ALTER TABLE ledger ADD COLUMN ${name} ${type}`);
+  for (const [table, name, type] of [
+    ["ledger", "route", "TEXT"],
+    ["ledger", "ttft_ms", "INTEGER"],
+    ["snapshots", "plan_week", "TEXT"],
+  ] as const) {
+    const have = conn.prepare(`PRAGMA table_info(${table})`).all();
+    if (!have.some((c) => c.name === name)) conn.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
   const stmts = new Map<string, StatementSync>();
   const stmt = (sql: string): StatementSync => {
     const s = stmts.get(sql);
@@ -215,7 +226,9 @@ export const openDb = (path: string): DB => {
       );
     },
     addSnapshot: (s) => {
-      stmt("INSERT INTO snapshots(ts,account,pool,used_eur,initial_eur,reset_at,currency) VALUES(?,?,?,?,?,?,?)").run(
+      stmt(
+        "INSERT INTO snapshots(ts,account,pool,used_eur,initial_eur,reset_at,currency,plan_week) VALUES(?,?,?,?,?,?,?,?)",
+      ).run(
         s.ts,
         s.account,
         s.pool,
@@ -223,6 +236,7 @@ export const openDb = (path: string): DB => {
         s.initial_eur,
         s.reset_at,
         s.currency,
+        s.plan_week ? JSON.stringify(s.plan_week) : null,
       );
     },
     latestSnapshot: (account, pool) => {

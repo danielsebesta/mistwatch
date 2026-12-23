@@ -2,6 +2,7 @@ import type {
   AggStatus,
   BoostState,
   LedgerRow,
+  PlanWeekUse,
   PoolStatus,
   PoolWindow,
   StatusResponse,
@@ -410,8 +411,11 @@ const dashBody = (
           h("div", { class: "sm mut", style: "margin:var(--sp-2) 0" }, `${p.account} · ${poolLabel(p.pool)}`),
           windowTable([
             ["Month", p.month],
-            ...entriesOf(p.windows).map(([n, w]) => [winLabel(n), w] as [string, PoolWindow]),
+            ...entriesOf(p.windows)
+              .filter(([n, w]) => String(n) !== "plan_week" || w.cap > 0)
+              .map(([n, w]) => [winLabel(n), w] as [string, PoolWindow]),
           ]),
+          p.plan_week ? h("p", { class: "mut sm" }, `Mistral's weekly limit: ${planWeekText(p.plan_week)}`) : null,
         ),
       ),
     ),
@@ -459,6 +463,8 @@ const dashBody = (
   return { top: [summaryStrip(a)], chart: chartCard(u, a, range, by, metric), rest: [split, fl] };
 };
 
+const planWeekText = (w: PlanWeekUse): string =>
+  `${Math.round(w.pct)}% used${w.resets_at ? `, resets ${when(w.resets_at)}` : ""}`;
 const fmtDay = (ts: number): string =>
   new Date(ts * 1000).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 
@@ -779,6 +785,30 @@ const drawChart = (
     box.append(h("div", { class: "empty-chart" }, tok ? "No tokens in this period." : "No spending in this period."));
 };
 
+// Mistral's own weekly limit comes as a percentage, unlike Mistwatch's limits above it.
+const planWeekRow = (w: PlanWeekUse): HTMLElement => {
+  const pct = pct100(w.pct);
+  return h(
+    "div",
+    { class: "wrow" },
+    h("div", { class: "sm", title: "The weekly limit Mistral puts on the plan" }, "Mistral's week"),
+    h(
+      "div",
+      { class: "min0" },
+      h(
+        "div",
+        { class: "mini" },
+        h("i", { class: pct >= 95 ? "bad" : pct >= 80 ? "warn" : "", style: `width:${pct}%` }),
+      ),
+      h("div", { class: "mut xs num", style: "margin-top:.25rem" }, planWeekText(w)),
+    ),
+    h(
+      "div",
+      { class: `num sm ${pct < 100 ? "" : "tx-bad"}` },
+      pct < 100 ? `${100 - Math.round(pct)}% left` : badge("bad", "none left"),
+    ),
+  );
+};
 const limitsCard = (a: AggStatus): HTMLElement => {
   const rows: [string, WindowTotal][] = [
     ["5 hours", a.windows["5h"]],
@@ -815,6 +845,7 @@ const limitsCard = (a: AggStatus): HTMLElement => {
         ),
       );
     }),
+    a.plan_week ? planWeekRow(a.plan_week) : null,
   );
 };
 
@@ -832,7 +863,7 @@ const poolsCard = (sm: Summary, rows: PoolStatus[]): HTMLElement => {
     const state = !p.enabled
       ? badge("", "Off")
       : p.blocked_by
-        ? badge("bad", `Blocked: ${p.blocked_by}`)
+        ? badge("bad", `Blocked: ${winLabel(p.blocked_by)}`)
         : p.blocked_temporarily
           ? badge("warn", "Paused")
           : exhausted

@@ -1,4 +1,4 @@
-import { type BudgetEngine, poolRetryAt, poolRoom, WINDOWS } from "./budget.ts";
+import { type BudgetEngine, planWeekOf, poolRetryAt, poolRoom, WINDOWS } from "./budget.ts";
 import { cmpCp, type DB, resolveRoot } from "./db.ts";
 import type { Account, PoolAgg, PoolStatus, SharedGroup, Snapshot, Summary, WindowAgg } from "./types.ts";
 import { POOLS } from "./types.ts";
@@ -201,6 +201,7 @@ const agg = (statuses: PoolStatus[]): PoolAgg => {
     room_eur: sumOf(statuses, (s) => pos(poolRoom(s))),
     fair_daily_eur: sumOf(statuses, (s) => pos(s.remaining - s.reserve) / s.days_left),
     windows,
+    plan_week: planWeekOf(statuses),
     blocked: allBlocked,
     retry_at: allBlocked && retries.length ? Math.min(...retries) : null,
     reset_at: statuses.length ? Math.min(...statuses.map((s) => s.reset_at)) : null,

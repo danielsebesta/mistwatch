@@ -1,4 +1,4 @@
-import { poolStatusDict, WINDOWS } from "./budget.ts";
+import { planWeekOf, poolStatusDict, WINDOWS } from "./budget.ts";
 import { keyFor } from "./config.ts";
 import { asException, errors } from "./errors.ts";
 import { isExposed } from "./security.ts";
@@ -51,10 +51,27 @@ export const billingBudget = (st: State, now: number): Record<string, unknown> =
   const initial = ps.reduce((n, p) => n + p.initial, 0);
   const used = ps.reduce((n, p) => n + p.used, 0);
   const reset = Math.min(...ps.map((p) => p.reset_at));
+  const pct = initial > 0 ? Math.round((used / initial) * 10_000) / 100 : 0;
+  const week = planWeekOf(ps);
   return {
     vibe_budget: {
-      usage_percentage: initial > 0 ? Math.round((used / initial) * 10_000) / 100 : 0,
+      usage_percentage: pct,
+      // Mistral drops the amount on 15 January 2027 in favour of `included`; older Vibe versions still need it
+      included: initial > 0,
       initial_budget: Math.round(initial * 100) / 100,
+      // what Vibe's /usage reads; the week is there only when Mistral itself has a weekly limit on the plan
+      windows: [
+        { name: "month", usage_percentage: pct, resets_at: iso(reset) },
+        ...(week
+          ? [
+              {
+                name: "week",
+                usage_percentage: week.pct,
+                resets_at: week.resets_at === null ? null : iso(week.resets_at),
+              },
+            ]
+          : []),
+      ],
       reset_at: iso(reset),
       payg_enabled: false,
       currency: "EUR",
@@ -166,7 +183,7 @@ export const rateLimitHeaders = (d: ReturnType<typeof poolStatusDict>, now: numb
       name: n,
       cap: w.cap,
       room: w.room,
-      window: Math.round((WINDOWS[n] ?? 1) * DAY_S),
+      window: Math.round((WINDOWS[n] ?? 7) * DAY_S),
       retry: w.retry_at,
     })),
     {

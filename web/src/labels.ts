@@ -23,7 +23,14 @@ export const NAME_SRC: Record<string, [string, string]> = {
 };
 export const SERIES = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)"];
 export const poolLabel = (p: string): string => (p === "vibe" || p === "api" ? POOL[p] : p);
-export const winLabel = (n: string): string => (n === "5h" || n === "day" || n === "week" ? WIN[n] : n);
+export const winLabel = (n: string): string =>
+  n === "5h" || n === "day" || n === "week"
+    ? WIN[n]
+    : n === "plan_week"
+      ? "Mistral's week"
+      : n === "month"
+        ? "Month"
+        : n;
 export const colorOf = (name: string, i: number): string =>
   name === "other" ? "var(--s-other)" : (SERIES[i % SERIES.length] ?? "var(--s-other)");
 export const asRange = (v: string): UsageRange => (v === "24h" || v === "30d" ? v : "7d");

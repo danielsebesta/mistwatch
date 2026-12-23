@@ -3,7 +3,7 @@ import { keyFor } from "./config.ts";
 import type { DB } from "./db.ts";
 import { refreshLinks } from "./groups.ts";
 import type { State } from "./state.ts";
-import type { Account, Config, FetchLike } from "./types.ts";
+import type { Account, Config, FetchLike, PlanWeek } from "./types.ts";
 export const USER_AGENT = "mistwatch/0.1";
 const BUDGET_POOLS: Record<string, Pool> = { vibe_budget: "vibe", api_budget: "api" };
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -13,6 +13,14 @@ const asFloat = (v: unknown): number => {
   if (typeof v === "bigint") return Number(v);
   if (typeof v === "string" && v.trim() !== "" && !Number.isNaN(Number(v.trim()))) return Number(v.trim());
   throw new TypeError(`float() argument must be a number or numeric string, not ${typeof v}`);
+};
+const numOr = (v: unknown): number | null => {
+  try {
+    const n = asFloat(v);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
 };
 const errName = (e: unknown): string => (e instanceof Error ? e.name : "Error");
 type StatusError = Error & { status: number };
@@ -47,6 +55,28 @@ export const prevReset = (resetDay: number, resetAt: number): number => {
   const m = d.getUTCMonth() === 0 ? 11 : d.getUTCMonth() - 1;
   return Date.UTC(y, m, Math.min(resetDay, daysInMonth(y, m))) / 1000;
 };
+type PoolBudget = { used: number; initial: number; resetAt: number | null; week: PlanWeek | null };
+// One pool of Mistral's budget answer. The amount comes from the month window; initial_budget is the older field, which
+// Mistral drops on 15 January 2027. `known` is the amount to fall back on when neither is there.
+export const readBudget = (b: Record<string, unknown>, known: () => number | null = () => null): PoolBudget => {
+  const windows = Array.isArray(b.windows) ? b.windows.filter(isRec) : [];
+  const month = windows.find((w) => w.name === "month");
+  const none = b.included === false || month?.included === false;
+  const initial = numOr(month?.amount) ?? numOr(b.initial_budget) ?? (none ? 0 : known());
+  if (initial === null) throw new TypeError("Mistral reports no budget amount");
+  const pct = numOr(month?.usage_percentage) ?? numOr(b.usage_percentage);
+  const used = numOr(month?.used) ?? (pct === null ? null : (pct / 100) * initial);
+  if (used === null) throw new TypeError("Mistral reports no budget usage");
+  const at = [month?.resets_at, b.reset_at].find((v): v is string => typeof v === "string" && v !== "");
+  const w = windows.find((x) => x.name === "week" && x.included !== false);
+  const weekPct = numOr(w?.usage_percentage);
+  let week: PlanWeek | null = null;
+  if (w && weekPct !== null) {
+    const ends = typeof w.resets_at === "string" ? Date.parse(w.resets_at) / 1000 : Number.NaN;
+    week = { pct: weekPct, amount: numOr(w.amount), resets_at: Number.isFinite(ends) ? ends : null };
+  }
+  return { used, initial, resetAt: at === undefined ? null : parseIso(at), week };
+};
 const fetchBudgetKey = async (fetchFn: FetchLike, base: string, key: string): Promise<Record<string, unknown>> => {
   const r = await fetchFn(`${base}/v1/billing/budget`, {
     headers: { Authorization: `Bearer ${key}`, "User-Agent": USER_AGENT },
@@ -77,12 +107,12 @@ export const checkKey = async (fetchFn: FetchLike, base: string, key: string): P
     for (const [fname, pool] of Object.entries(BUDGET_POOLS)) {
       const b = data[fname];
       if (!isRec(b) || Object.keys(b).length === 0) continue;
-      const initial = asFloat(b.initial_budget);
-      budgets[pool] = {
-        initial,
-        used: (asFloat(b.usage_percentage) / 100) * initial,
-        currency: typeof b.currency === "string" ? b.currency : null,
-      };
+      try {
+        const { initial, used } = readBudget(b);
+        budgets[pool] = { initial, used, currency: typeof b.currency === "string" ? b.currency : null };
+      } catch {
+        // the key works; its budget just cannot be shown
+      }
     }
     return { valid: true, budgets };
   } catch (e) {
@@ -114,6 +144,7 @@ const recordSnapshot = (
   initial: number,
   resetAt: number,
   currency: string | null,
+  week: PlanWeek | null,
   now: number,
 ): void => {
   const prev = db.latestSnapshot(account, pool);
@@ -134,7 +165,16 @@ const recordSnapshot = (
         estimated: 1,
       });
   }
-  db.addSnapshot({ ts: now, account, pool, used_eur: used, initial_eur: initial, reset_at: resetAt, currency });
+  db.addSnapshot({
+    ts: now,
+    account,
+    pool,
+    used_eur: used,
+    initial_eur: initial,
+    reset_at: resetAt,
+    currency,
+    plan_week: week,
+  });
 };
 const syncAccount = async (fetchFn: FetchLike, cfg: Config, db: DB, acct: Account): Promise<SyncedPools> => {
   const out: Record<string, SyncPoolResult> = {};
@@ -151,17 +191,19 @@ const syncAccount = async (fetchFn: FetchLike, cfg: Config, db: DB, acct: Accoun
       const b = data[fname];
       if (!isRec(b) || Object.keys(b).length === 0) continue;
       try {
-        const initial = asFloat(b.initial_budget);
-        const used = (asFloat(b.usage_percentage) / 100) * initial;
-        const resetAt = typeof b.reset_at === "string" && b.reset_at ? parseIso(b.reset_at) : nextReset(1, now);
+        const { used, initial, resetAt, week } = readBudget(
+          b,
+          () => numOr(acct.manual[pool]?.initial_eur) ?? db.latestSnapshot(acct.name, pool)?.initial_eur ?? null,
+        );
         recordSnapshot(
           db,
           acct.name,
           pool,
           used,
           initial,
-          resetAt,
+          resetAt ?? nextReset(1, now),
           typeof b.currency === "string" ? b.currency : null,
+          week,
           now,
         );
         out[pool] = { used, initial, source: "mistral" };

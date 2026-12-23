@@ -48,6 +48,7 @@ type PoolRow = {
   retry_at: number | null;
   month: { cap: number; spent: number; room: number };
   windows: Record<string, { cap: number; spent: number; room: number; retry_at: number | null }>;
+  plan_week?: { pct: number; resets_at: number | null } | null;
 };
 const fmtStatus = (d: {
   last_sync: number | null;
@@ -73,6 +74,11 @@ const fmtStatus = (d: {
       lines.push(
         `   ${n.padStart(6)}  spent ${f3(w.spent).padStart(8)}  cap ${f3(w.cap).padStart(8)}  room ${f3(w.room).padStart(8)}` +
           (w.retry_at ? `  free again ${fmtTs(w.retry_at)}` : ""),
+      );
+    if (p.plan_week)
+      lines.push(
+        `   Mistral's weekly limit: ${p.plan_week.pct.toFixed(1)} % used` +
+          (p.plan_week.resets_at ? `  resets ${fmtTs(p.plan_week.resets_at)}` : ""),
       );
   }
   if (d.by_client_7d.length) {

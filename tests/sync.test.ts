@@ -3,7 +3,7 @@ import { createBudgetEngine } from "../src/budget.ts";
 import { defaultConfig } from "../src/config.ts";
 import { openDb } from "../src/db.ts";
 import { createState } from "../src/state.ts";
-import { checkKey, nextReset, parseIso, prevReset, startSyncLoop, syncAll } from "../src/sync.ts";
+import { checkKey, nextReset, parseIso, prevReset, readBudget, startSyncLoop, syncAll } from "../src/sync.ts";
 import type { Account, FetchLike } from "../src/types.ts";
 import { must } from "./helpers.ts";
 
@@ -172,6 +172,65 @@ describe("sync", () => {
   });
 });
 
+describe("budget windows", () => {
+  const RESET = "2099-01-01T00:00:00Z";
+  const month = { name: "month", amount: 255, used: 102, usage_percentage: 40, included: true, resets_at: RESET };
+  const week = { name: "week", amount: 80, used: 20, usage_percentage: 25, resets_at: "2098-12-28T09:00:00Z" };
+  const run = async (db: ReturnType<typeof openDb>, vibe: unknown, manual: Account["manual"] = {}) => {
+    const cfg = defaultConfig();
+    cfg.accounts.push(acct("a", { vibe: "k" }, manual));
+    return (
+      await syncAll(
+        fakeFetch(() => json({ vibe_budget: vibe })),
+        cfg,
+        db,
+      )
+    ).a?.vibe;
+  };
+  it("reads the amount from the month window once initial_budget is gone", () => {
+    expect(readBudget({ included: true, usage_percentage: 40, windows: [month] })).toEqual({
+      used: 102,
+      initial: 255,
+      resetAt: parseIso(RESET),
+      week: null,
+    });
+  });
+  it("keeps the last known amount, then the manual one, when Mistral reports only percentages", async () => {
+    const db = openDb(":memory:");
+    const bare = { included: true, windows: [{ name: "month", usage_percentage: 50, resets_at: RESET }] };
+    expect(await run(db, bare)).toBeUndefined();
+    await run(db, { included: true, windows: [month] });
+    expect(await run(db, bare)).toEqual({ used: 127.5, initial: 255, source: "mistral" });
+    expect(await run(db, bare, { vibe: { initial_eur: 100 } })).toEqual({ used: 50, initial: 100, source: "mistral" });
+  });
+  it("reads a plan without an allowance as an empty budget", () => {
+    expect(readBudget({ included: false, usage_percentage: 0 }, () => 255).initial).toBe(0);
+  });
+  it("stores the weekly limit, with or without an amount, and ignores one that is not included", async () => {
+    const db = openDb(":memory:");
+    await run(db, { windows: [month, week] });
+    expect(db.latestSnapshot("a", "vibe")?.plan_week).toEqual({
+      pct: 25,
+      amount: 80,
+      resets_at: parseIso("2098-12-28T09:00:00Z"),
+    });
+    expect(readBudget({ windows: [month, { name: "week", usage_percentage: 0, resets_at: null }] }).week).toEqual({
+      pct: 0,
+      amount: null,
+      resets_at: null,
+    });
+    expect(readBudget({ windows: [month, { ...week, included: false }] }).week).toBeNull();
+    expect(readBudget({ windows: [month, { name: "week" }, null, 3] }).week).toBeNull();
+  });
+  it("accepts a key whose budget has no amount", async () => {
+    const r = await checkKey(
+      fakeFetch(() => json({ vibe_budget: { included: true, usage_percentage: 5 } })),
+      "https://x",
+      "k",
+    );
+    expect(r).toEqual({ valid: true, budgets: {} });
+  });
+});
 describe("checkKey", () => {
   it("reports budgets for a valid key", async () => {
     const r = await checkKey(

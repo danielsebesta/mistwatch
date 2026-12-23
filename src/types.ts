@@ -47,7 +47,12 @@ export type Snapshot = {
   initial_eur: number;
   reset_at: number;
   currency: string | null;
+  plan_week?: PlanWeek | null | undefined;
 };
+// Mistral's own weekly limit inside the monthly budget, as of the snapshot. The amount is null when Mistral reports
+// only a percentage; resets_at is null for a week that starts with the next request.
+export type PlanWeek = { pct: number; amount: number | null; resets_at: number | null };
+export type PlanWeekUse = { pct: number; resets_at: number | null };
 export type LedgerInsert = {
   ts: number;
   account: string;
@@ -155,6 +160,7 @@ export type PoolStatus = {
   days_left: number;
   snapshot_age_s: number;
   windows: Record<string, WindowStatus>;
+  plan_week: PlanWeekUse | null;
   month_room: number;
   month_retry_at: number | null;
   inflight: number;
@@ -180,6 +186,7 @@ export type PoolStatusDict = {
   retry_at: number | null;
   month: { cap: number; spent: number; room: number };
   windows: Record<string, WindowDict>;
+  plan_week: PlanWeekUse | null;
 };
 export type Price = { input: number; output: number; cached: number | null };
 export type Step = { model: string; effort: string | null; vision: boolean; ctx: number; label: string };
@@ -204,6 +211,7 @@ export type PoolAgg = {
   room_eur: number;
   fair_daily_eur: number;
   windows: Record<string, WindowAgg>;
+  plan_week: PlanWeekUse | null;
   blocked: boolean;
   retry_at: number | null;
   reset_at: number | null;
