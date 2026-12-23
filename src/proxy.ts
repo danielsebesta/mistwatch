@@ -23,7 +23,7 @@ import {
 } from "./errors.ts";
 import { flattenJson, flattenSse, wantsFlat } from "./flatten.ts";
 import { FELL_BACK } from "./insights.ts";
-import { API_ONLY } from "./modelnames.ts";
+import { API_KEY_MODELS } from "./modelnames.ts";
 import type { Reservation } from "./queue.ts";
 import { createQueue } from "./queue.ts";
 import { createRateLimiter } from "./ratelimit.ts";
@@ -349,18 +349,17 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
     const wantStream = truthy(parsed.stream);
     const flat = wantsFlat(req.headers);
     const now = Date.now() / 1000;
-    // A model Mistral serves on the API only skips the Vibe key, unless there is no API budget to use or the config
-    // forbids the other pool.
+    // These models take the API key but are billed by the client, so the budget is the client's own pool, whichever key
+    // is sent. Accounts with an API key go first.
+    const withApiKey = accounted && model !== null && API_KEY_MODELS.has(model);
     const only =
-      accounted &&
-      model !== null &&
-      API_ONLY.has(model) &&
-      (cls === "api" || cfg.limits.fallback_to_other_pool) &&
-      cfg.accounts.some((a) => a.enabled && "api" in a.keys && st.engine.status(a.name, "api", now))
-        ? "api"
+      withApiKey && cfg.accounts.some((a) => a.enabled && cls in a.keys && st.engine.status(a.name, cls, now))
+        ? cls
         : undefined;
     const cands: Cand[] = accounted
-      ? candidates(st, cls, now).filter((c) => only === undefined || c.pool === only)
+      ? candidates(st, cls, now)
+          .filter((c) => only === undefined || c.pool === only)
+          .sort((a, b) => (withApiKey ? Number("api" in b.account.keys) - Number("api" in a.account.keys) : 0))
       : ((): Cand[] => {
           const a = cfg.accounts.find((x) => x.enabled && Object.keys(x.keys).length > 0);
           if (a === undefined) return [];
@@ -584,7 +583,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
       const est = ((estIn * price.input + estOut * price.output) / 1e6) * cfg.usd_to_eur;
       let key: string | null;
       try {
-        key = keyFor(cand.account, cand.pool);
+        key = (withApiKey ? keyFor(cand.account, "api") : null) ?? keyFor(cand.account, cand.pool);
       } catch (e) {
         console.error(`cannot resolve key for ${cand.account.name}:`, e);
         continue;
@@ -689,7 +688,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
           if (ACCOUNT_ERRORS.has(resp.status)) {
             // A bad key or this pool's spent budget takes the pool out; anything else may be about this model only.
             const type = resp.status === 402 ? errorType(text) : null;
-            const wholePool = resp.status === 401 || type === `billing_${cand.pool}_budget_exhausted`;
+            const wholePool = (resp.status === 401 && !withApiKey) || type === `billing_${cand.pool}_budget_exhausted`;
             const otherBudget = !wholePool && /^billing_(vibe|api)_budget_exhausted$/.test(String(type));
             if (otherBudget) doubted.push({ cand, model: model ?? "" });
             else

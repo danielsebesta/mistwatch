@@ -4,9 +4,10 @@ import { LADDER } from "./router.ts";
 import type { Account, CatalogEntry, FetchLike, ModelListing, NameSource } from "./types.ts";
 export const REFRESH_AFTER_S = 12 * 3600;
 // Listed first in the web UI, in the order the Vibe config offers them (VIBE_EXTRA); the rest goes by use.
-export const FEATURED: readonly string[] = ["mistral-5-flash", "mistral-5-nano"];
-// Mistral serves these on the API only, not in Vibe: they go straight to the API key and its budget.
-export const API_ONLY: ReadonlySet<string> = new Set(["zai-glm-5-4", "glm-5-4"]);
+export const FEATURED: readonly string[] = ["mistral-5-flash", "mistral-5-nano", "zai-glm-5-4"];
+// Missing from the models a Vibe key lists, so these are sent with the account's API key. Mistral still bills them by
+// the client: a request from Vibe is paid from the Vibe budget (measured 2026-12-23 with GLM 5.4).
+export const API_KEY_MODELS: ReadonlySet<string> = new Set(["zai-glm-5-4", "glm-5-4"]);
 const featuredRank = (ids: readonly string[]): number => {
   const at = FEATURED.findIndex((id) => ids.includes(id));
   return at === -1 ? FEATURED.length : at;

@@ -1272,35 +1272,48 @@ describe("auto falls back to another model", () => {
     // the five models of the ladder, once each
     expect(seen.length).toBe(5);
   });
-  describe("a model served on the API only", () => {
+  describe("a model that needs the API key", () => {
     const GLM = "zai-glm-5-4";
-    it("goes straight to the API key", async () => {
-      const { seen, ask } = setup((_m, key) => (key === "api-key" ? okJson() : json({}, 404)));
+    const glm = { model: GLM, messages: [prompt] };
+    it("sends the API key but books the cost to the client's budget", async () => {
+      const { st, seen, ask, p } = setup(() => okJson());
       const r = await ask({ model: GLM });
+      await r.text();
       expect(r.status).toBe(200);
-      expect(r.headers.get("x-mw-pool")).toBe("api");
-      expect(seen).toEqual([`${GLM} api-key`]);
+      expect(r.headers.get("x-mw-pool")).toBe("vibe");
+      expect(st.db.recent(1)[0]?.pool).toBe("vibe");
+      const other = await p.handle(jreq("/v1/chat/completions", glm, { ...AUTH, "user-agent": "other/1" }));
+      await other.text();
+      expect(other.headers.get("x-mw-pool")).toBe("api");
+      expect(seen).toEqual([`${GLM} api-key`, `${GLM} api-key`]);
     });
-    it("answers 429 about the API pool alone when that budget is spent", async () => {
+    it("answers 429 about the Vibe budget when that is spent, API budget or not", async () => {
       const { st, seen, ask } = setup(() => okJson());
-      seedPool(st, "a", "api", 12.75, 12.75);
+      st.db.addSnapshot({
+        ts: Date.now() / 1000 + 1,
+        account: "a",
+        pool: "vibe",
+        used_eur: 127.5,
+        initial_eur: 127.5,
+        reset_at: Date.now() / 1000 + 86400,
+        currency: "EUR",
+      });
       const r = await ask({ model: GLM });
       expect(r.status).toBe(429);
-      expect(await r.text()).not.toContain('"pool":"vibe"');
+      expect(await r.text()).not.toContain('"pool":"api"');
       expect(seen).toEqual([]);
-    });
-    it("stays on the Vibe key when the config forbids the other pool", async () => {
-      const { st, seen, ask } = setup(() => okJson());
-      st.cfg.limits.fallback_to_other_pool = false;
-      expect((await ask({ model: GLM })).status).toBe(200);
-      expect(seen).toEqual([`${GLM} vibe-key`]);
     });
     it("uses the Vibe key when there is no API key", async () => {
       const { st, seen, ask } = setup(() => okJson());
-      const a = must(st.cfg.accounts[0]);
-      delete a.keys.api;
+      delete must(st.cfg.accounts[0]).keys.api;
       expect((await ask({ model: GLM })).status).toBe(200);
       expect(seen).toEqual([`${GLM} vibe-key`]);
+    });
+    it("does not take the Vibe pool out when the API key is rejected", async () => {
+      const { st, ask } = setup((_m, key) => (key === "api-key" ? json({}, 401) : okJson()));
+      expect((await ask({ model: GLM })).status).toBe(401);
+      expect(st.blockedUntil.has(blockKey("a", "vibe"))).toBe(false);
+      expect((await ask()).status).toBe(200);
     });
   });
   it("keeps an explicitly chosen model", async () => {

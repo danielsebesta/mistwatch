@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { VIBE_EXTRA } from "../src/agents.ts";
 import { openDb } from "../src/db.ts";
-import { API_ONLY, autoname, builtin, createModelNames, FEATURED } from "../src/modelnames.ts";
+import { autoname, builtin, createModelNames, FEATURED } from "../src/modelnames.ts";
 import { usage } from "../src/usage.ts";
 import { must } from "./helpers.ts";
 
@@ -156,7 +156,7 @@ describe("string semantics", () => {
       .listing()
       .map((r) => r.display);
     expect(shown.slice(0, 3)).toEqual(["Mistral 5 Flash", "Mistral 5 Nano", "GLM 5.3"]);
-    expect(FEATURED).toEqual(VIBE_EXTRA.map(([id]) => id).filter((id) => !API_ONLY.has(id)));
+    expect(FEATURED).toEqual(VIBE_EXTRA.map(([id]) => id));
   });
   it("does not follow redirects when refreshing", async () => {
     const n = createModelNames(openDb(":memory:"));

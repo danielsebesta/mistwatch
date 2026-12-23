@@ -30,12 +30,12 @@ supports_images = true
 # Mistwatch picks the reasoning effort itself, so Vibe has no effort to offer.
 thinking_levels = ["off"]
 `;
-// Models written to the Vibe config to pick by hand: the Mistral 5 ones right after Auto, GLM 5.4 last because it is
-// paid from the API budget (API_ONLY). The router uses the Mistral 5 models too, but never GLM 5.4.
+// Models written to the Vibe config right after Auto, in this order, to pick by hand. The router uses the Mistral 5
+// models too, but never GLM 5.4.
 export const VIBE_EXTRA: readonly ModelSpec[] = [
   ["mistral-5-flash", "Mistral 5 Flash", 1_048_576, true],
   ["mistral-5-nano", "Mistral 5 Nano", 1_048_576, true],
-  ["zai-glm-5-4", "GLM 5.4 (API)", 1_048_576, true],
+  ["zai-glm-5-4", "GLM 5.4", 1_048_576, true],
 ];
 export const vibeExtraBlock = ([name, label, ctx, vision]: ModelSpec): string => `[[models]]
 name = "${name}"

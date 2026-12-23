@@ -715,7 +715,7 @@ describe("planToml model order", () => {
   const block = (n: string, provider = "mistwatch") =>
     `[[models]]\nname = "${n}"\nprovider = "${provider}"\nalias = "${n}"\n`;
   const names = (t: string) => (parse(t).models as Record<string, unknown>[]).map((m) => m.name);
-  it("puts Auto and the offered models first, the API-only one below the Vibe ones, and keeps the order, settings and comments of the rest", () => {
+  it("puts Auto and the offered models first and keeps the order, settings and comments of the rest", () => {
     const raw = [
       "# mine",
       block("mistral-large-4-0"),
@@ -734,8 +734,8 @@ describe("planToml model order", () => {
         "auto",
         "mistral-5-flash",
         "mistral-5-nano",
-        "mistral-large-4-0",
         "zai-glm-5-4",
+        "mistral-large-4-0",
         "local",
       ]);
       const nano = (parse(out).models as Record<string, unknown>[]).find((m) => m.name === "mistral-5-nano");
@@ -758,7 +758,7 @@ describe("planToml offers GLM 5.4", () => {
     expect(glm).toMatchObject({
       provider: "mistwatch",
       alias: "zai-glm-5-4",
-      display_name: "GLM 5.4 (API)",
+      display_name: "GLM 5.4",
       max_context_length: 1048576,
       supports_images: true,
       thinking: "max",
