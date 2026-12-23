@@ -3,12 +3,11 @@ import type { ChatBody, Decision, Step } from "./types.ts";
 // Step 0 (no reasoning at all) is only for trivial prompts, see isTrivial; every other request gets at least low.
 export const LADDER: Step[] = [
   { model: "mistral-small-2603", effort: "none", vision: true, ctx: 262_144, label: "small/none" },
-  { model: "zai-glm-5-3-flash", effort: "low", vision: true, ctx: 1_048_576, label: "glm-flash/low" },
-  { model: "zai-glm-5-3-flash", effort: "high", vision: true, ctx: 1_048_576, label: "glm-flash/high" },
-  { model: "mistral-large-4-0", effort: "low", vision: true, ctx: 1_048_576, label: "large-4/low" },
-  { model: "mistral-large-4-0", effort: "medium", vision: true, ctx: 1_048_576, label: "large-4/medium" },
-  { model: "mistral-large-4-0", effort: "high", vision: true, ctx: 1_048_576, label: "large-4/high" },
-  { model: "deepseek-v4-1-flash-1017", effort: "low", vision: true, ctx: 1_048_576, label: "deepseek/low" },
+  { model: "mistral-5-nano", effort: "low", vision: true, ctx: 1_048_576, label: "nano-5/low" },
+  { model: "mistral-5-nano", effort: "high", vision: true, ctx: 1_048_576, label: "nano-5/high" },
+  { model: "mistral-5-flash", effort: "low", vision: true, ctx: 1_048_576, label: "flash-5/low" },
+  { model: "mistral-5-flash", effort: "high", vision: true, ctx: 1_048_576, label: "flash-5/high" },
+  { model: "mistral-5-flash", effort: "max", vision: true, ctx: 1_048_576, label: "flash-5/max" },
   { model: "deepseek-v4-1-flash-1017", effort: "high", vision: true, ctx: 1_048_576, label: "deepseek/high" },
   { model: "deepseek-v4-1-flash-1017", effort: "max", vision: true, ctx: 1_048_576, label: "deepseek/max" },
   { model: "zai-glm-5-3", effort: "max", vision: false, ctx: 1_048_576, label: "glm-5.3/max" },
@@ -23,19 +22,18 @@ export const SCORE_TO_LEVEL: [number, number][] = [
   [4, 1],
   [6, 2],
   [8, 3],
-  [10, 4],
-  [12, 5],
-  [14, 6],
-  [16, 7],
-  [18, 8],
-  [20, 9],
+  [12, 4],
+  [14, 5],
+  [16, 6],
+  [18, 7],
+  [20, 8],
 ];
 export const VALID_EFFORT: Record<string, ReadonlySet<string>> = {
   "mistral-small-2603": new Set(["none", "high"]),
-  "mistral-large-4-0": new Set(["low", "medium", "high"]),
+  "mistral-5-nano": new Set(["low", "high", "max"]),
+  "mistral-5-flash": new Set(["low", "high", "max"]),
   "deepseek-v4-1-flash-1017": new Set(["none", "low", "high", "max", "xhigh"]),
   "zai-glm-5-3": new Set(["low", "high", "max"]),
-  "zai-glm-5-3-flash": new Set(["low", "high", "max"]),
 };
 // `auto` is the only router model. The two older names stay accepted so existing client configs keep working.
 export const AUTO_MODELS: ReadonlySet<string> = new Set(["auto", "auto-fast", "auto-max"]);
@@ -192,7 +190,7 @@ export const decide = (
   let level = hit ? hit[1] : TOP;
   if (truthy(body.tools) && level < 3 && score >= 8) {
     level = 3;
-    why.push("tools+hard -> large-4");
+    why.push("tools+hard -> flash-5");
   }
   const drop = pressure < 0.1 ? 3 : pressure < 0.25 ? 2 : 0;
   if (drop) {
@@ -215,11 +213,13 @@ export const decide = (
     why.push("long context -> 1M model");
   }
   // The step one level up is stronger on the ladder. Take it when it costs less than the planned one
-  // (a cheaper model at a stronger rung), but never while the budget is under pressure.
+  // (a cheaper model at a stronger rung), but never while the budget is under pressure, and never for a trivial
+  // prompt: that one stays without reasoning.
   const next = LADDER[level + 1];
   const price = priceOf?.(step.model);
   const nextPrice = next ? priceOf?.(next.model) : null;
-  if (!drop && next && price && nextPrice && (!image || next.vision) && !(tokens > 200_000 && next.ctx < 400_000)) {
+  const fits = next && (!image || next.vision) && !(tokens > 200_000 && next.ctx < 400_000);
+  if (!drop && level > 0 && fits && price && nextPrice) {
     const here = stepCost(step, tokens, price);
     const up = stepCost(next, tokens, nextPrice);
     if (up < here) {

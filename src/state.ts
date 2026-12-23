@@ -107,8 +107,15 @@ export const candidates = (st: State, cls: "vibe" | "api", now: number): Candida
 };
 
 // `models` are the ones the request could have used; a pool is also blocked while all of them are.
-export const exhaustedInfo = (st: State, now: number, cls?: "vibe" | "api", models: string[] = []): ExhaustedInfo => {
-  const order = cls === undefined || st.cfg.limits.fallback_to_other_pool ? ["vibe", "api"] : [cls];
+// `only` names the one pool the request may use at all.
+export const exhaustedInfo = (
+  st: State,
+  now: number,
+  cls?: "vibe" | "api",
+  models: string[] = [],
+  only?: "vibe" | "api",
+): ExhaustedInfo => {
+  const order = only ? [only] : cls === undefined || st.cfg.limits.fallback_to_other_pool ? ["vibe", "api"] : [cls];
   const pools: ExhaustedInfo["pools"] = [];
   const retry: number[] = [];
   for (const account of st.cfg.accounts) {

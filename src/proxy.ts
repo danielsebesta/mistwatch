@@ -23,6 +23,7 @@ import {
 } from "./errors.ts";
 import { flattenJson, flattenSse, wantsFlat } from "./flatten.ts";
 import { FELL_BACK } from "./insights.ts";
+import { API_ONLY } from "./modelnames.ts";
 import type { Reservation } from "./queue.ts";
 import { createQueue } from "./queue.ts";
 import { createRateLimiter } from "./ratelimit.ts";
@@ -348,8 +349,18 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
     const wantStream = truthy(parsed.stream);
     const flat = wantsFlat(req.headers);
     const now = Date.now() / 1000;
+    // A model Mistral serves on the API only skips the Vibe key, unless there is no API budget to use or the config
+    // forbids the other pool.
+    const only =
+      accounted &&
+      model !== null &&
+      API_ONLY.has(model) &&
+      (cls === "api" || cfg.limits.fallback_to_other_pool) &&
+      cfg.accounts.some((a) => a.enabled && "api" in a.keys && st.engine.status(a.name, "api", now))
+        ? "api"
+        : undefined;
     const cands: Cand[] = accounted
-      ? candidates(st, cls, now)
+      ? candidates(st, cls, now).filter((c) => only === undefined || c.pool === only)
       : ((): Cand[] => {
           const a = cfg.accounts.find((x) => x.enabled && Object.keys(x.keys).length > 0);
           if (a === undefined) return [];
@@ -376,7 +387,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
     };
     if (cands.length === 0) {
       noteFailure("budget", 429, model);
-      const info = exhaustedInfo(st, now, cls);
+      const info = exhaustedInfo(st, now, cls, [], only);
       throw asException(errors.budget(info.retry_after, info.pools));
     }
     let routed: Decision | null = null;
@@ -804,7 +815,7 @@ export const createProxy = (st: State, opts: ProxyOpts = {}): Proxy => {
     if (attempts === 0 && skipped > 0) {
       noteFailure("budget", 429, model);
       const models = options.flatMap((o) => (o.model === null ? [""] : [o.model]));
-      const info = exhaustedInfo(st, Date.now() / 1000, cls, models);
+      const info = exhaustedInfo(st, Date.now() / 1000, cls, models, only);
       throw asException(errors.budget(info.retry_after, info.pools));
     }
     throw asException(errors.upstream());

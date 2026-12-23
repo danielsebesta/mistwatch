@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createPriceBook } from "../src/pricing.ts";
 import {
   apply,
   decide,
@@ -19,7 +20,7 @@ describe("router", () => {
     const r = d(`debug ${"😀".repeat(751)}`, { tools: [{}] });
     expect(r.score).toBe(8);
     expect(r.reason).toContain("long prompt");
-    expect(r.model).toBe("mistral-large-4-0");
+    expect(r.model).toBe("mistral-5-flash");
     expect(r.effort).toBe("low");
     expect(scoreRequest({ messages: [{ role: "user", content: "😀".repeat(400) }] })[2]).toBe(100);
   });
@@ -50,12 +51,13 @@ describe("router", () => {
     );
     expect(r.level).toBeGreaterThanOrEqual(3);
   });
-  it("tools and agent use large", () => {
+  it("tools and agent use more than Nano", () => {
     const body: ChatBody = {
       messages: [{ role: "user", content: "Implement the migration and fix the bug in the parser" }],
       tools: [{}],
     };
-    expect(["mistral-large-4-0", "zai-glm-5-3"]).toContain(decide(body).model);
+    expect(decide(body).level).toBeGreaterThanOrEqual(3);
+    expect(decide(body).model).not.toBe("mistral-5-nano");
   });
   it("images never go to GLM 5.3", () => {
     const body: ChatBody = {
@@ -131,17 +133,17 @@ describe("auto routing", () => {
   });
   it("takes the stronger step only when it is cheaper", () => {
     const five: ChatBody = { messages: [{ role: "user", content: "x" }] };
-    const at3 = decide(five, 1.0, 12);
-    expect(at3.model).toBe("mistral-large-4-0");
+    const planned = decide(five, 1.0, 14);
+    expect(planned.model).toBe("mistral-5-flash");
     const price = (m: string) =>
       m === "deepseek-v4-1-flash-1017" ? { input: 0.1, output: 0.4 } : { input: 2, output: 6 };
-    const cheaper = decide(five, 1.0, 12, price);
+    const cheaper = decide(five, 1.0, 14, price);
     expect(cheaper.model).toBe("deepseek-v4-1-flash-1017");
     expect(cheaper.reason).toContain("stronger and cheaper");
-    const dear = decide(five, 1.0, 12, (m) =>
+    const dear = decide(five, 1.0, 14, (m) =>
       m === "deepseek-v4-1-flash-1017" ? { input: 5, output: 20 } : { input: 2, output: 6 },
     );
-    expect(dear.model).toBe("mistral-large-4-0");
+    expect(dear.model).toBe("mistral-5-flash");
     expect(decide(five, 0.05, 12, price).reason).not.toContain("stronger and cheaper");
   });
 });
@@ -171,7 +173,29 @@ describe("0-20 scale", () => {
     expect(decide(body, 1.0, 99).level).toBe(decide(body, 1.0, 20).level);
     expect(decide(body, 1.0, 20).model).toBe("zai-glm-5-3");
   });
-  it("uses GLM Flash at more than one effort", () => {
-    expect(LADDER.filter((s) => s.model === "zai-glm-5-3-flash").map((s) => s.effort)).toEqual(["low", "high"]);
+  it("uses the Mistral 5 models at rising efforts, Nano below Flash", () => {
+    const efforts = (model: string) => LADDER.filter((s) => s.model === model).map((s) => s.effort);
+    expect(efforts("mistral-5-nano")).toEqual(["low", "high"]);
+    expect(efforts("mistral-5-flash")).toEqual(["low", "high", "max"]);
+    expect(LADDER.findLastIndex((s) => s.model === "mistral-5-nano")).toBeLessThan(
+      LADDER.findIndex((s) => s.model === "mistral-5-flash"),
+    );
+  });
+  it("thinks at high effort or more from moderate coding (score 9) up", () => {
+    const book = createPriceBook(1);
+    for (let s = 9; s <= 20; s++) {
+      expect(["high", "max"]).toContain(decide(body, 1.0, s).effort);
+      expect(["high", "max"]).toContain(decide(body, 1.0, s, (m) => book.lookup(m)[0]).effort);
+    }
+    expect(decide(body, 1.0, 9).model).toBe("mistral-5-flash");
+  });
+  it("reaches every step above the trivial one at list prices", () => {
+    const book = createPriceBook(1);
+    const reached = new Set<number>();
+    for (const size of [1, 40_000]) {
+      const sized: ChatBody = { messages: [{ role: "user", content: "x".repeat(size) }] };
+      for (let s = 0; s <= 20; s++) reached.add(decide(sized, 1.0, s, (m) => book.lookup(m)[0]).level);
+    }
+    for (let level = 1; level < LADDER.length; level++) expect(reached.has(level), `level ${level}`).toBe(true);
   });
 });

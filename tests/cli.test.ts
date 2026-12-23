@@ -94,7 +94,7 @@ describe("cli init and quick commands", () => {
   it("dry-runs the router without touching the config", async () => {
     expect(await main(["route", "hello world"])).toBe(0);
     const out = logs.join("\n");
-    expect(out).toContain("zai-glm-5-3-flash");
+    expect(out).toContain("mistral-5-nano");
     expect(out).toContain("effort=low");
   });
   it("reports a missing config", async () => {

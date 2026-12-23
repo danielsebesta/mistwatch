@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { VIBE_EXTRA } from "../src/agents.ts";
 import { openDb } from "../src/db.ts";
-import { autoname, builtin, createModelNames } from "../src/modelnames.ts";
+import { API_ONLY, autoname, builtin, createModelNames, FEATURED } from "../src/modelnames.ts";
 import { usage } from "../src/usage.ts";
 import { must } from "./helpers.ts";
 
@@ -137,6 +138,25 @@ describe("string semantics", () => {
     n.setOverride("\u{10000}x", "x1");
     const keys = n.listing().map((r) => r.key);
     expect(keys.filter((k) => k.endsWith("x"))).toEqual(["￿x", "\u{10000}x"]);
+  });
+  it("lists the featured models first, whatever their use, and the rest by calls", () => {
+    const db = openDb(":memory:");
+    for (let i = 0; i < 3; i++)
+      db.addLedger({
+        ts: 1,
+        account: "a",
+        pool: "vibe",
+        client: "c",
+        model: "zai-glm-5-3",
+        endpoint: "e",
+        cost_eur: 0.1,
+        source: "proxy",
+      });
+    const shown = createModelNames(db)
+      .listing()
+      .map((r) => r.display);
+    expect(shown.slice(0, 3)).toEqual(["Mistral 5 Flash", "Mistral 5 Nano", "GLM 5.3"]);
+    expect(FEATURED).toEqual(VIBE_EXTRA.map(([id]) => id).filter((id) => !API_ONLY.has(id)));
   });
   it("does not follow redirects when refreshing", async () => {
     const n = createModelNames(openDb(":memory:"));

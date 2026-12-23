@@ -24,7 +24,7 @@ import { ENV, FLAT_HEADERS, TOOLS, VIBE_AUTO, VIBE_EXTRA, vibe, vibeAutoBlock, v
 import { createBudgetEngine } from "./budget.ts";
 import { CONFIG_TEMPLATE, clientBaseUrl, configPath } from "./config.ts";
 import { checkKey, persistToken, TOKEN_ENV } from "./envtoken.ts";
-import { builtin } from "./modelnames.ts";
+import { API_ONLY, builtin } from "./modelnames.ts";
 import { type App, freeVibeName, linkVibeLogin, openApp } from "./open.ts";
 import type { Store } from "./store.ts";
 import { mask, StoreError, VIBE_REF, vibeCliKeyPresent } from "./store.ts";
@@ -456,7 +456,7 @@ export const planToml = (raw: string | null, base: string, wantDesktop = false):
       }
       if (!(isModel && mine)) out.push(...seg);
       else {
-        const label = mwName.get(id) ?? builtin(id);
+        const label = mwName.get(id) ?? VIBE_EXTRA.find(([n]) => n === id)?.[1] ?? builtin(id);
         // Auto chooses the effort itself: an existing Auto block loses the picker too
         const noEffort = mwName.has(id) && !seg.some((l) => /^\s*thinking_levels\s*=/.test(l));
         const body = noEffort
@@ -482,6 +482,54 @@ export const planToml = (raw: string | null, base: string, wantDesktop = false):
     const next = out.join(eol);
     return parse(next) ? next : text;
   };
+  // Vibe's picker follows the order of the [[models]] blocks: Auto and the models offered next to it go first,
+  // the ones paid from the API budget right below the other Mistwatch models
+  const offeredFirst = (text: string): string => {
+    const segs: string[][] = [[]];
+    for (const l of text.split(/\r?\n/)) {
+      if (/^\s*\[/.test(l)) segs.push([]);
+      segs.at(-1)?.push(l);
+    }
+    const isModel = (seg: string[]): boolean => /^\s*\[\[\s*models\s*\]\]/.test(seg[0] ?? "");
+    const slots = segs.flatMap((seg, i) => (isModel(seg) ? [i] : []));
+    // a sub-table of a model belongs to the block above it: leave such a file alone
+    if (segs.some((seg) => /^\s*\[+\s*models\s*\./.test(seg[0] ?? ""))) return text;
+    const endOf = (seg: string[]): number => seg.findLastIndex((l) => !/^\s*(#.*)?$/.test(l)) + 1;
+    const top = wantedNames.filter((n) => !API_ONLY.has(n));
+    // the name of a Mistwatch model, null for a model of another provider
+    const nameOf = (seg: string[]): string | null => {
+      const one = parse(seg.join("\n")).models;
+      const m: unknown = Array.isArray(one) ? one[0] : null;
+      return isRec(m) && m.provider === "mistwatch" ? String(m.name) : null;
+    };
+    try {
+      // only the block itself moves; the blank lines and comments after it stay where they are
+      const blocks = slots.map((i) => {
+        const seg = segs[i] ?? [];
+        return { body: seg.slice(0, endOf(seg)), name: nameOf(seg) };
+      });
+      const first = blocks
+        .filter((b) => top.includes(b.name ?? ""))
+        .sort((a, b) => top.indexOf(a.name ?? "") - top.indexOf(b.name ?? ""));
+      const api = blocks.filter((b) => API_ONLY.has(b.name ?? ""));
+      const rest = blocks.filter((b) => !first.includes(b) && !api.includes(b));
+      const below = rest.findLastIndex((b) => b.name !== null) + 1;
+      const sorted = [...first, ...rest.slice(0, below), ...api, ...rest.slice(below)];
+      if (sorted.every((b, i) => b === blocks[i])) return text;
+      slots.forEach((at, i) => {
+        const seg = segs[at] ?? [];
+        segs[at] = [...(sorted[i]?.body ?? []), ...seg.slice(endOf(seg))];
+      });
+      const next = segs.flat().join(eol);
+      const same = (t: string): string => {
+        const { models, ...rest } = parse(t);
+        return JSON.stringify([rest, Array.isArray(models) ? models.map((m) => JSON.stringify(m)).sort() : models]);
+      };
+      return same(next) === same(text) ? next : text;
+    } catch {
+      return text;
+    }
+  };
   // auto-fast and auto-max were offered earlier and no longer exist: drop them from the allowlist too
   const dropLegacy = (text: string): string => {
     const next = text
@@ -503,7 +551,7 @@ export const planToml = (raw: string | null, base: string, wantDesktop = false):
     const next = lines.join(eol);
     return parse(next).console_base_url === base ? next : text;
   };
-  const finish = (text: string): string => withConsole(repoint(allowAuto(withAuto(dropLegacy(text)))));
+  const finish = (text: string): string => withConsole(offeredFirst(repoint(allowAuto(withAuto(dropLegacy(text))))));
   if (providerMatches(raw, base, desktop)) {
     const done = finish(raw);
     return done === raw ? null : done;

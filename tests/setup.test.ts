@@ -697,18 +697,58 @@ describe("planToml allowed_models", () => {
   it("adds auto to a multi-line allowlist, once", () => {
     const raw = 'allowed_models = [\n    "a",\n    "b",\n]\n';
     const out = planToml(raw, "http://h:1") ?? "";
-    expect(list(out)).toEqual(["auto", "zai-glm-5-4", "mistral-5-nano", "mistral-5-flash", "a", "b"]);
+    expect(list(out)).toEqual(["auto", "mistral-5-flash", "mistral-5-nano", "zai-glm-5-4", "a", "b"]);
     expect(planToml(out, "http://h:1")).toBeNull();
   });
   it("adds auto to a one-line allowlist and leaves a missing one alone", () => {
     expect(list(planToml('allowed_models = ["a"]\n', "http://h:1") ?? "")).toEqual([
       "auto",
-      "zai-glm-5-4",
-      "mistral-5-nano",
       "mistral-5-flash",
+      "mistral-5-nano",
+      "zai-glm-5-4",
       "a",
     ]);
     expect(list(planToml("x = 1\n", "http://h:1") ?? "")).toBeUndefined();
+  });
+});
+describe("planToml model order", () => {
+  const block = (n: string, provider = "mistwatch") =>
+    `[[models]]\nname = "${n}"\nprovider = "${provider}"\nalias = "${n}"\n`;
+  const names = (t: string) => (parse(t).models as Record<string, unknown>[]).map((m) => m.name);
+  it("puts Auto and the offered models first, the API-only one below the Vibe ones, and keeps the order, settings and comments of the rest", () => {
+    const raw = [
+      "# mine",
+      block("mistral-large-4-0"),
+      "# local",
+      block("local", "ollama"),
+      `${block("auto")}thinking_levels = [\n    "off",\n]\n`,
+      block("zai-glm-5-4"),
+      `${block("mistral-5-nano")}thinking = "low"\n`,
+      block("mistral-5-flash"),
+      '[tools.bash]\nallowlist = [\n    "ls",\n]\n',
+      '[[providers]]\nname = "mistwatch"\napi_base = "http://h:1/v1"\napi_key_env_var = "MISTWATCH_TOKEN"\nbackend = "mistral"\n',
+    ].join("\n");
+    for (const text of [raw, raw.replaceAll("\n", "\r\n")]) {
+      const out = planToml(text, "http://h:1") ?? "";
+      expect(names(out)).toEqual([
+        "auto",
+        "mistral-5-flash",
+        "mistral-5-nano",
+        "mistral-large-4-0",
+        "zai-glm-5-4",
+        "local",
+      ]);
+      const nano = (parse(out).models as Record<string, unknown>[]).find((m) => m.name === "mistral-5-nano");
+      expect(nano?.thinking).toBe("low");
+      expect(parse(out).tools).toEqual({ bash: { allowlist: ["ls"] } });
+      expect(out).toContain("# mine");
+      expect(out).toContain("# local");
+      expect(planToml(out, "http://h:1")).toBeNull();
+    }
+  });
+  it("leaves the order alone when a model has a sub-table", () => {
+    const raw = `${block("a")}\n[models.extra]\nx = 1\n`;
+    expect(names(planToml(raw, "http://h:1") ?? "")[0]).toBe("a");
   });
 });
 describe("planToml offers GLM 5.4", () => {
@@ -718,7 +758,7 @@ describe("planToml offers GLM 5.4", () => {
     expect(glm).toMatchObject({
       provider: "mistwatch",
       alias: "zai-glm-5-4",
-      display_name: "GLM 5.4",
+      display_name: "GLM 5.4 (API)",
       max_context_length: 1048576,
       supports_images: true,
       thinking: "max",
@@ -777,12 +817,12 @@ describe("planToml legacy auto models", () => {
     const raw = `allowed_models = [\n    "auto-fast",\n    "auto-max",\n    "auto",\n    "a",\n]\n\n${blocks.join("\n")}`;
     const out = planToml(raw, "http://h:1") ?? "";
     const doc = parse(out);
-    expect(doc.allowed_models).toEqual(["zai-glm-5-4", "mistral-5-nano", "mistral-5-flash", "auto", "a"]);
+    expect(doc.allowed_models).toEqual(["mistral-5-flash", "mistral-5-nano", "zai-glm-5-4", "auto", "a"]);
     expect((doc.models as Record<string, unknown>[]).map((m) => m.name)).toEqual([
       "auto",
-      "zai-glm-5-4",
-      "mistral-5-nano",
       "mistral-5-flash",
+      "mistral-5-nano",
+      "zai-glm-5-4",
     ]);
   });
 });

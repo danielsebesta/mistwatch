@@ -3,6 +3,14 @@ import type { DB } from "./db.ts";
 import { LADDER } from "./router.ts";
 import type { Account, CatalogEntry, FetchLike, ModelListing, NameSource } from "./types.ts";
 export const REFRESH_AFTER_S = 12 * 3600;
+// Listed first in the web UI, in the order the Vibe config offers them (VIBE_EXTRA); the rest goes by use.
+export const FEATURED: readonly string[] = ["mistral-5-flash", "mistral-5-nano"];
+// Mistral serves these on the API only, not in Vibe: they go straight to the API key and its budget.
+export const API_ONLY: ReadonlySet<string> = new Set(["zai-glm-5-4", "glm-5-4"]);
+const featuredRank = (ids: readonly string[]): number => {
+  const at = FEATURED.findIndex((id) => ids.includes(id));
+  return at === -1 ? FEATURED.length : at;
+};
 export const BUILTIN: [RegExp, string][] = [
   [/^mistral-5-nano$|^mistral-5-0-nano$/, "Mistral 5 Nano"],
   [/^mistral-5-flash$|^mistral-5-0-flash$/, "Mistral 5 Flash"],
@@ -267,7 +275,12 @@ export const createModelNames = (db: DB) => {
           description: ce?.description ?? null,
         });
       }
-      return out.sort((a, b) => b.calls - a.calls || cmpCodePoints(a.display.toLowerCase(), b.display.toLowerCase()));
+      return out.sort(
+        (a, b) =>
+          featuredRank(a.ids) - featuredRank(b.ids) ||
+          b.calls - a.calls ||
+          cmpCodePoints(a.display.toLowerCase(), b.display.toLowerCase()),
+      );
     },
   };
 };
