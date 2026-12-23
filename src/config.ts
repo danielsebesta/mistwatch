@@ -6,8 +6,8 @@ import { parse, TomlError } from "smol-toml";
 import { type Keyring, keyring } from "./keyring.ts";
 import type { Account, Client, Config, Limits, ManualPool, PriceOverride, RouterCfg } from "./types.ts";
 
-declare const __USD_TO_EUR__: number | undefined;
-export const DEFAULT_USD_TO_EUR = typeof __USD_TO_EUR__ === "number" ? __USD_TO_EUR__ : 0.86;
+// Mistral's own fixed rate, not the market's: a $300 allowance is a 255 EUR budget, and requests are billed at it too.
+export const DEFAULT_USD_TO_EUR = 0.85;
 export const clientBaseUrl = (cfg: { host: string; port: number }, path = ""): string => {
   const h = cfg.host === "0.0.0.0" || cfg.host === "::" || cfg.host === "" ? "127.0.0.1" : cfg.host;
   return `http://${isIPv6(h) ? `[${h}]` : h}:${cfg.port}${path}`;
